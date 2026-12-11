@@ -14,36 +14,54 @@
   <a href="https://github.com/anomalyco/opencode/actions/workflows/publish.yml"><img alt="Build status" src="https://img.shields.io/github/actions/workflow/status/anomalyco/opencode/publish.yml?style=flat-square&branch=dev" /></a>
 </p>
 
-<p align="center">
-  <a href="README.md">English</a> |
-  <a href="README.zh.md">简体中文</a> |
-  <a href="README.zht.md">繁體中文</a> |
-  <a href="README.ko.md">한국어</a> |
-  <a href="README.de.md">Deutsch</a> |
-  <a href="README.es.md">Español</a> |
-  <a href="README.fr.md">Français</a> |
-  <a href="README.it.md">Italiano</a> |
-  <a href="README.da.md">Dansk</a> |
-  <a href="README.ja.md">日本語</a> |
-  <a href="README.pl.md">Polski</a> |
-  <a href="README.ru.md">Русский</a> |
-  <a href="README.bs.md">Bosanski</a> |
-  <a href="README.ar.md">العربية</a> |
-  <a href="README.no.md">Norsk</a> |
-  <a href="README.br.md">Português (Brasil)</a> |
-  <a href="README.th.md">ไทย</a> |
-  <a href="README.tr.md">Türkçe</a> |
-  <a href="README.uk.md">Українська</a> |
-  <a href="README.bn.md">বাংলা</a> |
-  <a href="README.gr.md">Ελληνικά</a> |
-  <a href="README.vi.md">Tiếng Việt</a>
-</p>
+---
 
-[![OpenCode Terminal UI](packages/web/src/assets/lander/screenshot.png)](https://opencode.ai)
+# 🔌 Intégration ComputeEverywhere (branche `2.0`)
+
+Ce fork privé (`data-Twx/ComputeEverywhere-code`, basé sur `anomalyco/opencode` @ `vscode-v1.0.1`) intègre l'**API ComputeEverywhere (CE)** : toutes les tâches agentic sont sous-traitées via l'API CE. Seul le **notebook Python** est câblé côté client ; l'intégration complète de l'API CE est déléguée au dev API (voir le pense-bête ci-dessous).
+
+## 📦 Modules livrés (branche `2.0`)
+
+| Module | Fichier | Statut |
+|--------|---------|--------|
+| 1. Contrat Compute | `packages/core/src/compute/contract.ts` | ✅ Fait |
+| 2. Transport HTTP / auth signée | `packages/core/src/compute/transport.ts` | ✅ Fait |
+| 3. Outils Compute (NotebookPython, NotebookR, Bash) | `packages/core/src/compute/tools.ts` | ⏳ Stub — à implémenter (dev API CE) |
+| 4. UI temps réel (logs, statuts, résultats) | `packages/core/src/compute/ui.ts` | ⏳ Stub — à implémenter (dev API CE) |
+| 5. Configuration CE & sécurité (sessions, workspaces, limites) | `packages/core/src/compute/config.ts` | ⏳ Stub — à implémenter (dev API CE) |
+
+## 📘 Pense-bête pour le dev API CE
+
+**Fichier** : [`COMPUTE_EVERYWHERE_INTEGRATION.md`](./COMPUTE_EVERYWHERE_INTEGRATION.md)
+
+Contenu : endpoints (`POST /sessions/access`, `POST /compute/jobs`, `GET /compute/jobs/{id}`, streaming des logs), auth (token JWT via `CE_API_TOKEN`), payloads exemples, gestion des erreurs (`429`, `proxy_not_configured`), et marche à suivre.
+
+### Cloner et tester en local
+
+```bash
+# HTTPS (recommandé sous Windows — le clone SSH échoue avec Permission denied (publickey))
+git clone https://github.com/data-Twx/ComputeEverywhere-code.git
+cd ComputeEverywhere-code
+git checkout 2.0
+pnpm install
+pnpm test
+```
+
+### Ordre de travail conseillé
+
+1. **Module 3 (`tools.ts`)** — priorité, critique pour le notebook Python
+2. Tester avec des **mocks** avant les appels réels à l'API CE
+3. Modules 4 et 5 (UI temps réel, configuration)
+4. Mettre à jour `COMPUTE_EVERYWHERE_INTEGRATION.md` au fil de l'eau
+
+### Points d'attention
+
+- Décision en suspens : câbler le notebook sur `sessions/access` + `workspace` malgré `proxy_not_configured`, ou limiter le client aux machines/réservations.
+- Valider les entrées (taille du code, des résultats) et standardiser les erreurs via `ComputeError`.
 
 ---
 
-### Installation
+### Installation (upstream OpenCode)
 
 ```bash
 # YOLO
