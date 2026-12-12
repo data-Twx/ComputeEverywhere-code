@@ -13,34 +13,31 @@
 
 export interface ComputeJob {
   id: string;
-  agentId: string;
-  workspaceId: string;
-  sessionId: string;
+  job_id?: string;
+  session_id: number;
+  tool: 'NotebookPython';
   status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
-  input: unknown; // JSON-serializable input
-  output?: unknown; // JSON-serializable output
+  input: { code: string; language: 'python' };
+  output?: unknown;
+  logs?: string[];
   error?: {
     code: string;
     message: string;
     details?: unknown;
   };
-  createdAt: string; // ISO 8601
-  updatedAt: string; // ISO 8601
+  created_at: string;
+  updated_at?: string;
   meta?: Record<string, unknown>;
 }
 
 export interface ComputeJobCreateRequest {
-  agentId: string;
-  workspaceId: string;
-  sessionId: string;
-  input: unknown;
-  meta?: Record<string, unknown>;
+  session_id: number;
+  tool: 'NotebookPython';
+  input: { code: string; language: 'python' };
 }
 
 export interface ComputeJobQuery {
-  agentId?: string;
-  workspaceId?: string;
-  sessionId?: string;
+  session_id?: number;
   status?: ComputeJob['status'];
   limit?: number;
   offset?: number;
@@ -60,36 +57,36 @@ export interface ComputeTool {
   handler: (input: unknown) => Promise<unknown>;
 }
 
-// Types pour l'API ComputeEverywhere (à intégrer avec les endpoints /sessions/access, /workspace, /compute)
+// Types alignés sur l’API Django ComputeEverywhere actuelle
 export interface ComputeEverywhereSession {
-  id: string;
-  workspaceId: string;
-  agentId: string;
-  status: 'active' | 'inactive' | 'error';
-  createdAt: string;
-  expiresAt?: string;
-  meta?: Record<string, unknown>;
+  id: number;
+  machine_name: string;
+  memory_gb: number;
+  threads_requested: number;
+  starts_at: string;
+  ends_at: string;
+  status: string;
+  payment_status: string;
+  workspace_status: string;
+  workspace_failure_reason?: string;
+  workspace_updated_at?: string | null;
+  cleanup_logged_at?: string | null;
+  access_available?: boolean;
+  threads_consumed?: number;
 }
 
 export interface ComputeEverywhereWorkspace {
-  id: string;
-  name: string;
-  ownerId: string;
-  status: 'ready' | 'busy' | 'error';
-  computeConfig: {
-    maxConcurrency?: number;
-    maxMemory?: number; // en Mo
-    maxTimeout?: number; // en secondes
-    gpuEnabled?: boolean;
-  };
-  createdAt: string;
-  updatedAt: string;
+  reservation_id: number;
+  workspace_status: string;
+  workspace_updated_at?: string | null;
+  access_available: false;
+  notice: string;
 }
 
 export interface ComputeEverywhereAuth {
   token: string;
-  expiresAt: string;
-  scopes: string[];
+  expiresAt?: string;
+  scopes?: string[];
 }
 
 // --- Errors ---
@@ -110,6 +107,7 @@ export const COMPUTE_ERRORS = {
   FORBIDDEN: 'forbidden',
   NOT_FOUND: 'not_found',
   SERVICE_UNAVAILABLE: 'service_unavailable',
+  NOT_CONFIGURED: 'not_configured',
   TIMEOUT: 'timeout',
   RATE_LIMITED: 'rate_limited',
   INTERNAL_ERROR: 'internal_error',

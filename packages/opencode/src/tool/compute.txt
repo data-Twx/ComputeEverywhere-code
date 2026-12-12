@@ -1,0 +1,3 @@
+Delegate a Python script to a paid, active ComputeEverywhere reservation.
+
+This submits work to the remote ComputeEverywhere API; it never executes the script on this computer. Requires a paid, confirmed reservation whose workspace status is running, plus COMPUTEEVERYWHERE_API_TOKEN. The API must implement POST /api/compute/jobs/. Do not submit secrets, destructive tasks, or work requiring external network access.

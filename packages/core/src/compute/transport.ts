@@ -1,159 +1,82 @@
-/*
- * Compute Transport Module 2
- * Gestion des requêtes HTTP signées vers l'API ComputeEverywhere (CE).
- * Responsable de la communication avec les endpoints CE : /sessions/access, /workspace, /compute/jobs, etc.
- *
- * Spécifications :
- * - Utilise des tokens signés (JWT) pour l'authentification.
- * - Gère les timeouts et les retries automatiques.
- * - Uniformise les erreurs via les types du Module 1 (contract.ts).
- * - Compatible avec la branche vscode-v1.0.1 d'opencode.
- */
+import { ComputeError, COMPUTE_ERRORS, type ComputeEverywhereAuth, type ComputeEverywhereSession } from './contract'
 
-import { ComputeError, COMPUTE_ERRORS, ComputeEverywhereAuth } from './contract';
+const base = () => (process.env.COMPUTEEVERYWHERE_API_BASE_URL || 'http://127.0.0.1:8000/api').replace(/\/+$/, '')
+const timeout = 10_000
 
-// --- Config ---
-const COMPUTE_EVERYWHERE_API_BASE_URL = process.env.COMPUTE_EVERYWHERE_API_BASE_URL || 'https://api.computeeverywhere.com';
-const MAX_RETRIES = 3;
-const REQUEST_TIMEOUT_MS = 10_000; // 10s
-const RETRY_DELAY_MS = 1_000; // 1s entre les retries
+type Options = { path: string; method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; body?: unknown; timeoutMs?: number }
+type Session = Pick<ComputeEverywhereSession, 'id' | 'status' | 'payment_status' | 'workspace_status'>
+type JobReply = { id: string; session_id: number; tool: 'NotebookPython'; status: string; input: { code: string; language: 'python' }; output: unknown; logs: string[]; error: unknown; created_at: string; updated_at: string }
+type Job = JobReply
+type SessionList = { results?: Session[] } | Session[]
+type Result<T> = { success: true; data: T } | { success: false; error: { code: string; message: string; details?: unknown } }
 
-// --- Types ---
-interface ComputeRequestOptions {
-  path: string;
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
-  body?: unknown;
-  headers?: Record<string, string>;
-  maxRetries?: number;
-  timeoutMs?: number;
-}
-
-interface ComputeResponse<T = unknown> {
-  success: boolean;
-  data?: T;
-  error?: {
-    code: string;
-    message: string;
-    details?: unknown;
-  };
-}
-
-// --- Client HTTP ---
 class ComputeHttpClient {
-  private auth: ComputeEverywhereAuth | null = null;
+  private auth: ComputeEverywhereAuth | null = null
 
-  constructor() {}
-
-  async initialize(sessionToken: string): Promise<void> {
-    this.auth = {
-      token: sessionToken,
-      expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(), // 15 min par défaut
-      scopes: ['compute:read', 'compute:write'],
-    };
+  async initialize(token: string) {
+    if (!token.trim()) throw new ComputeError(COMPUTE_ERRORS.UNAUTHORIZED, 'Le jeton ComputeEverywhere est vide.')
+    this.auth = { token, expiresAt: '', scopes: ['compute:read', 'compute:write'] }
   }
 
-  async request<T>(options: ComputeRequestOptions): Promise<ComputeResponse<T>> {
-    const { path, method, body, headers = {}, maxRetries = MAX_RETRIES, timeoutMs = REQUEST_TIMEOUT_MS } = options;
-
-    let lastError: unknown;
-
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
-      try {
-        if (!this.auth) {
-          throw new ComputeError(
-            COMPUTE_ERRORS.UNAUTHORIZED,
-            'Authentification requise. Appelez initialize() d\'abord.',
-          );
-        }
-
-        const url = new URL(`${COMPUTE_EVERYWHERE_API_BASE_URL}${path}`);
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-        const response = await fetch(url.toString(), {
-          method,
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${this.auth.token}`,
-            ...headers,
-          },
-          body: body ? JSON.stringify(body) : undefined,
-          signal: controller.signal,
-        });
-
-        clearTimeout(timeoutId);
-
-        if (!response.ok) {
-          const errorData = await response.json().catch(() => ({}));
-          throw new ComputeError(
-            COMPUTE_ERRORS.SERVICE_UNAVAILABLE,
-            `Requête échouée : ${response.status} ${response.statusText}`,
-            { status: response.status, body: errorData },
-          );
-        }
-
-        const data = (await response.json()) as T;
-
-        return { success: true, data };
-      } catch (error) {
-        lastError = error;
-        if (attempt < maxRetries) {
-          await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
-        }
+  async request<T>(opts: Options): Promise<Result<T>> {
+    if (!this.auth) return { success: false, error: { code: COMPUTE_ERRORS.UNAUTHORIZED, message: 'Authentification requise.' } }
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? timeout)
+    try {
+      const res = await fetch(new URL(opts.path.replace(/^\/+/, ''), `${base()}/`), {
+        method: opts.method ?? 'GET',
+        headers: {
+          Authorization: `Bearer ${this.auth.token}`,
+          ...(opts.body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(opts.body === undefined ? {} : { body: JSON.stringify(opts.body) }),
+        signal: ctrl.signal,
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) {
+        const msg = typeof data?.detail === 'string' ? data.detail : `ComputeEverywhere API a répondu HTTP ${res.status}.`
+        if (process.env.COMPUTEEVERYWHERE_DEBUG === 'true') console.error('[ComputeEverywhere]', opts.method ?? 'GET', opts.path, res.status, msg)
+        const code = res.status === 401 ? COMPUTE_ERRORS.UNAUTHORIZED : res.status === 403 ? COMPUTE_ERRORS.FORBIDDEN : res.status === 404 ? COMPUTE_ERRORS.NOT_FOUND : res.status === 429 ? COMPUTE_ERRORS.RATE_LIMITED : res.status >= 500 ? COMPUTE_ERRORS.SERVICE_UNAVAILABLE : COMPUTE_ERRORS.INVALID_INPUT
+        return { success: false, error: { code, message: msg, details: data } }
       }
+      return { success: true, data: data as T }
+    } catch (err) {
+      const msg = ctrl.signal.aborted ? 'La requête ComputeEverywhere a dépassé son délai.' : err instanceof Error ? err.message : 'Erreur réseau inconnue.'
+      if (process.env.COMPUTEEVERYWHERE_DEBUG === 'true') console.error('[ComputeEverywhere]', opts.method ?? 'GET', opts.path, msg)
+      return { success: false, error: { code: ctrl.signal.aborted ? COMPUTE_ERRORS.TIMEOUT : COMPUTE_ERRORS.SERVICE_UNAVAILABLE, message: msg } }
+    } finally {
+      clearTimeout(timer)
     }
-
-    if (lastError instanceof ComputeError) {
-      return { success: false, error: { code: lastError.code, message: lastError.message, details: lastError.details } };
-    } else if (lastError instanceof Error) {
-      return { success: false, error: { code: COMPUTE_ERRORS.INTERNAL_ERROR, message: lastError.message } };
-    } else {
-      return { success: false, error: { code: COMPUTE_ERRORS.INTERNAL_ERROR, message: 'Erreur inconnue lors de la requête.' } };
-    }
   }
 
-  // --- Méthodes spécifiques aux endpoints CE ---
-
-  async createSession(agentId: string, workspaceId: string): Promise<ComputeResponse<ComputeEverywhereAuth>> {
-    return this.request<ComputeEverywhereAuth>({
-      path: '/sessions/access',
-      method: 'POST',
-      body: { agentId, workspaceId },
-    });
+  async getRenterSession(id: string) {
+    const res = await this.request<SessionList>({ path: '/sessions/', timeoutMs: timeout })
+    if (!res.success) return res
+    const list = Array.isArray(res.data) ? res.data : (res.data as { results?: Session[] }).results ?? []
+    const row = list.find((item) => item.id === Number(id))
+    if (!row) return { success: false as const, error: { code: COMPUTE_ERRORS.NOT_FOUND, message: 'Réservation ComputeEverywhere introuvable.' } }
+    return { success: true as const, data: row }
   }
 
-  async createWorkspace(name: string, computeConfig?: Record<string, unknown>): Promise<ComputeResponse<{ workspaceId: string; status: string; computeConfig: Record<string, unknown> }>> {
-    return this.request({
-      path: '/workspace',
-      method: 'POST',
-      body: { name, computeConfig },
-    });
+  async submitJob(input: { session_id: number; tool: 'NotebookPython'; input: { code: string; language: 'python' } }) {
+    return this.request<JobReply>({ path: '/compute/jobs/', method: 'POST', body: input, timeoutMs: 20_000 })
   }
 
-  async createComputeJob(sessionId: string, input: unknown): Promise<ComputeResponse<{ jobId: string; status: string; createdAt: string }>> {
-    return this.request({
-      path: '/compute/jobs',
-      method: 'POST',
-      body: { sessionId, input },
-    });
+  async getJob(id: string) {
+    return this.request<{ job: Job; logs: string[] }>({ path: `/compute/jobs/${encodeURIComponent(id)}/`, timeoutMs: 20_000 })
   }
 
-  async getComputeJob(jobId: string): Promise<ComputeResponse<{ job: unknown; logs?: string[] }>> {
-    return this.request({
-      path: `/compute/jobs/${jobId}`,
-      method: 'GET',
-    });
+  async getJobResults(id: string) {
+    return this.request<{ job: Job; artifacts: unknown[] }>({ path: `/compute/jobs/${encodeURIComponent(id)}/results/`, timeoutMs: 20_000 })
   }
 
-  async cancelComputeJob(jobId: string): Promise<ComputeResponse<{ success: boolean }>> {
-    return this.request({
-      path: `/compute/jobs/${jobId}/cancel`,
-      method: 'POST',
-    });
+  async cancelJob(id: string) {
+    return this.request<{ success: boolean }>({ path: `/compute/jobs/${encodeURIComponent(id)}/cancel/`, method: 'POST', body: {} })
   }
 }
 
-// --- Instance globale ---
-export const computeHttpClient = new ComputeHttpClient();
+export const createComputeHttpClient = () => new ComputeHttpClient()
 
-export { ComputeHttpClient, ComputeRequestOptions, ComputeResponse };
+export const computeHttpClient = createComputeHttpClient()
+export { ComputeHttpClient }
+export type { Options as ComputeRequestOptions, Result as ComputeResponse }

@@ -16,93 +16,70 @@ Ce document est un **pense-bête** pour le développeur qui intégrera l'API Com
 | Module | Statut | Description | Fichiers clés | Responsable |
 |--------|--------|-------------|---------------|-------------|
 | **Module 1 : Contrat** | ✅ Fait | Définition des interfaces et types pour les jobs de calcul. | `packages/core/src/compute/contract.ts` | Ce dépôt |
-| **Module 2 : Transport HTTP** | ⏳ À faire | Gestion des requêtes HTTP signées vers l'API CE. | `packages/core/src/compute/transport.ts` | Dev API CE |
-| **Module 3 : Outils Compute** | ⏳ À faire | Implémentation des outils de calcul (ex: notebook Python, notebook R, etc.). | `packages/core/src/compute/tools.ts` | Dev API CE |
-| **Module 4 : UI Temps Réel** | ⏳ À faire | Abonnement aux logs, résultats, et statut des jobs. | `packages/core/src/compute/ui.ts` | Dev API CE |
-| **Module 5 : Configuration CE** | ⏳ À faire | Gestion des sessions, workspaces, et paramètres CE. | `packages/core/src/compute/config.ts` | Dev API CE |
+| **Module 2 : Transport HTTP** | ✅ Typecheck OK | HTTP JWT, timeout, erreurs 4xx/5xx; endpoint jobs absent du backend | `packages/core/src/compute/transport.ts` | Ce dépôt + API |
+| **Module 3 : Outil Python OpenCode** | ✅ Typecheck OK | Tool natif permissionné, valide réservation; API job absente donc soumission échoue explicitement | `packages/opencode/src/tool/compute.ts` | Ce dépôt + API |
+| **Module 4 : Suivi** | 🟡 Polling local | Poll status/logs avec cleanup subscription; endpoints correspondants absents | `packages/core/src/compute/ui.ts` | Ce dépôt + API |
+| **Module 5 : Configuration CE** | 🟡 Partiel | Lit réservation et limites RAM/threads; création workspace désactivée (proxy/isolation à faire) | `packages/core/src/compute/config.ts` | Ce dépôt + API |
 
 ---
 
-## 🌐 API ComputeEverywhere : Endpoints clés
+## 🌐 API ComputeEverywhere : endpoints prévus / disponibles
 
 | Endpoint | Méthode | Description | Paramètres attendus | Exemple de réponse |
 |----------|---------|-------------|---------------------|---------------------|
-| `/sessions/access` | POST | Créer une session CE. | `{ agentId, workspaceId, meta? }` | `{ sessionId, token, expiresAt }` |
-| `/workspace` | POST | Créer un workspace CE. | `{ name, computeConfig }` | `{ workspaceId, status, computeConfig }` |
-| `/compute/jobs` | POST | Créer un job de calcul. | `{ sessionId, input, meta? }` | `{ jobId, status, createdAt }` |
-| `/compute/jobs/{id}` | GET | Récupérer un job. | `jobId` | `{ job: ComputeJob, logs? }` |
-| `/compute/jobs/{id}/cancel` | POST | Annuler un job. | `jobId` | `{ success: boolean }` |
+| `/api/sessions/` | GET | Lister les réservations/sessions du compte locataire | JWT utilisateur | Liste des sessions |
+| `/api/sessions/{id}/access/` | POST | Prototyped, accès désactivé hors DEBUG jusqu’au proxy WSS audité | JWT propriétaire de la réservation | `503` en prod: proxy non configuré |
+| `/api/compute/jobs/` | POST | Créer une demande pending (aucun worker/exécution) | `{ session_id, tool, input: { code, language } }` + JWT | `202` + job UUID |
+| `/api/compute/jobs/{id}/` | GET | Lire statut, logs, sortie | JWT + job propriétaire | Job en attente (aucun worker) |
+| `/api/compute/jobs/{id}/cancel/` | POST | Annuler un job pending | JWT + job propriétaire | Annulation en attente uniquement |
+| `/api/compute/jobs/{id}/results/` | GET | Lire sortie et artifacts | JWT + job propriétaire | Sortie vide jusqu’au worker |
 
 ---
 
 ## 🔐 Authentification
 
-L'API CE utilise des **tokens signés** (JWT ou similaire).
-Le transport doit inclure l'en-tête :
+L’API du site authentifie le locataire via le JWT de compte ComputeEverywhere (pas de session workspace distincte pour l’instant). L’agent hôte garde son authentification HMAC séparée. Le transport client inclut :
 ```
 Authorization: Bearer <token>
 ```
 
-**Où obtenir le token ?**
-- Via `/sessions/access` (retourne `{ token, expiresAt }`).
-- Le token doit être **rafraîchi** avant expiration (vérifier `expiresAt`).
+Le JWT est obtenu par la connexion normale au site (`POST /api/auth/login/`). Le secret `COMPUTEEVERYWHERE_API_TOKEN` est lu côté processus OpenCode; ne jamais le placer dans les sources, les arguments du modèle ou les logs. Le client refait l’authentification par appel; le refresh JWT doit être pris en charge par le stockage/flow de compte, pas simulé par une fausse session.
 
 ---
 
-## 📝 Exemple de flux agentique (notebook Python)
+## 📝 Flux API jobs local (file d’attente, sans exécution)
 
-### 1. Créer une session CE
-```python
-# Python (pseudo-code)
-response = requests.post(
-    "https://api.computeeverywhere.com/sessions/access",
-    json={"agentId": "agent-123", "workspaceId": "ws-456"},
-    headers={"Content-Type": "application/json"}
-)
-session = response.json()
+### 1. Lister et valider une réservation
+```http
+GET /api/sessions/
+Authorization: Bearer <JWT utilisateur>
+```
+Choisir une réservation appartenant au compte, `payment_status=paid`, `status=confirmed` et `workspace_status=running`. `POST /api/sessions/<id>/access/` reste volontairement fermé en production tant que le proxy WSS n’est pas audité.
+
+### 2. Créer un job pending
+`POST /api/compute/jobs/` crée une demande en base avec statut `pending`, après contrôle du JWT, de la propriété, du paiement, de la période et du workspace. La réponse `202` contient le job et son UUID. Aucun worker n’est configuré; cela ne lance pas Python.
+
+Contrat accepté :
+```json
+{"session_id": 123, "tool": "NotebookPython", "input": {"code": "print(2+2)", "language": "python"}}
 ```
 
-### 2. Lancer un job de calcul
-```python
-job = requests.post(
-    "https://api.computeeverywhere.com/compute/jobs",
-    json={
-        "sessionId": session["sessionId"],
-        "input": {"code": "print(2+2)", "language": "python"}
-    },
-    headers={"Authorization": f"Bearer {session['token']}"}
-).json()
-```
+### 3. Lire statut/résultat
+`GET /api/compute/jobs/<id>/` retourne le job et les logs; `GET /api/compute/jobs/<id>/results/` retourne aussi `artifacts`. Seul le locataire propriétaire voit le job. Sans worker, statut reste `pending`, output est nul et logs/artifacts sont vides.
 
-### 3. Récupérer le résultat
-```python
-result = requests.get(
-    f"https://api.computeeverywhere.com/compute/jobs/{job['id']}",
-    headers={"Authorization": f"Bearer {session['token']}"}
-).json()
-
-if result["job"]["status"] == "completed":
-    print("Résultat :", result["job"]["output"])
-```
-
-### 4. Annuler un job (si timeout ou erreur)
-```python
-requests.post(
-    f"https://api.computeeverywhere.com/compute/jobs/{job['id']}/cancel",
-    headers={"Authorization": f"Bearer {session['token']}"}
-)
-```
+### 4. Annuler un job
+`POST /api/compute/jobs/<id>/cancel/` marque un job `pending` comme `cancelled`. Requiert le JWT du propriétaire; toute autre identité obtient 404. Aucun job actif n’est exécutable actuellement.
 
 ---
 
 ## ⚠️ Points d'attention
 
 1. **Proxy non configuré** :
-   - Le notebook Python doit être câblé sur `/sessions/access` et `/workspace`, mais **ne pas gérer `proxy_not_configured`** pour l'instant.
-   - La configuration du proxy est du ressort du **dev API CE**.
+   - L’accès workspace reste fermé en production tant que le proxy WSS n’est pas déployé et audité.
+   - L’outil OpenCode ne crée pas de workspace et ne traite pas `proxy_not_configured` comme un succès.
 
 2. **Sécurité** :
-   - Toujours valider les tokens et vérifier les `expiresAt`.
+   - Le JWT du locataire est fourni par l’authentification du compte; les endpoints jobs doivent vérifier expiration, autorisation et propriété de réservation.
    - Ne jamais exposer les tokens dans les logs ou l'UI.
 
 3. **Gestion des erreurs** :
@@ -110,7 +87,7 @@ requests.post(
    - Les erreurs doivent être **rejouables** (ex: `RETRYABLE_ERRORS`).
 
 4. **Logs et monitoring** :
-   - Les logs doivent être **streamés en temps réel** (Module 4).
+   - L’API retourne actuellement des logs stockés sur le job; le streaming temps réel attend un worker et un transport dédiés.
    - Utiliser des IDs uniques (`jobId`, `sessionId`) pour le tracing.
 
 ---
@@ -123,27 +100,21 @@ requests.post(
 
 ---
 
-## 📌 Prochaines étapes (pour le dev API CE)
+## 📌 État client/API (12 décembre 2026)
 
-1. **Module 2 : Transport HTTP**
-   - Implémenter `packages/core/src/compute/transport.ts` avec :
-     - `fetchWithRetry()` pour gérer les timeouts et retries.
-     - `signRequest()` pour signer les requêtes avec le token CE.
+- Le client OpenCode ajoute l’outil natif `compute_notebook_python` à la liste builtin seulement si `COMPUTEEVERYWHERE_API_TOKEN` est défini lors de l’initialisation du registre.
+- Chaque invocation requiert l’autorisation OpenCode `compute`, un ID numérique et une réservation utilisateur payée + confirmée + workspace `running`. Taille script maximum : 64 Ko.
+- Le transport lit `GET /api/sessions/` avec JWT puis peut créer/lire des jobs via `/api/compute/jobs/`.
+- Les routes Django enregistrent les jobs en `pending` seulement : elles ne les envoient pas à un worker et n’exécutent aucun code. Le client OpenCode n’active pas le notebook et ne fait aucun fallback local.
+- `COMPUTEEVERYWHERE_API_BASE_URL` peut viser le backend de développement; `COMPUTEEVERYWHERE_API_TOKEN` doit être un JWT utilisateur ComputeEverywhere. Ne pas mettre ce secret dans le dépôt/config projet.
+- Modules R/Bash sont désactivés. Polling est implémenté côté UI, mais non utilisable avant le endpoint détail job.
 
-2. **Module 3 : Outils Compute**
-   - Implémenter `packages/core/src/compute/tools.ts` avec :
-     - `NotebookPythonTool` (handler pour exécuter du code Python).
-     - `NotebookRTool` (handler pour exécuter du code R).
+## 📌 État réel et prochaines étapes
 
-3. **Module 4 : UI Temps Réel**
-   - Implémenter `packages/core/src/compute/ui.ts` avec :
-     - `subscribeToJob()` pour abonner l'UI aux logs et résultats.
-     - `unsubscribe()` pour nettoyer les abonnements.
-
-4. **Module 5 : Configuration CE**
-   - Implémenter `packages/core/src/compute/config.ts` avec :
-     - `createSession()` et `createWorkspace()`.
-     - Gestion des `computeConfig` (limites CPU, mémoire, GPU).
+- Le client HTTP et l’outil OpenCode Python existent localement et passent le typecheck.
+- L’API jobs est disponible localement comme file d’attente seulement. Le worker d’exécution, le proxy WSS et le runtime locataire ne sont pas disponibles; ne pas activer l’exécution locataire.
+- Prochaine étape distincte : concevoir le protocole worker/agent et son acquisition authentifiée des jobs, puis valider isolation, résultats, arrêt et nettoyage avant toute exécution réelle.
+- Garder Notebook R/Bash désactivés; ne pas simuler les endpoints workspace/jobs.
 
 ---
 

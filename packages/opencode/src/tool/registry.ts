@@ -2,6 +2,7 @@ import { PlanExitTool } from "./plan"
 import { Session } from "../session"
 import { QuestionTool } from "./question"
 import { BashTool } from "./bash"
+import { ComputeNotebookTool } from "./compute"
 import { EditTool } from "./edit"
 import { GlobTool } from "./glob"
 import { GrepTool } from "./grep"
@@ -121,6 +122,7 @@ export namespace ToolRegistry {
       const greptool = yield* GrepTool
       const patchtool = yield* ApplyPatchTool
       const skilltool = yield* SkillTool
+      const compute = yield* ComputeNotebookTool
 
       const state = yield* InstanceState.make<State>(
         Effect.fn("ToolRegistry.state")(function* (ctx) {
@@ -180,6 +182,7 @@ export namespace ToolRegistry {
           const questionEnabled =
             ["app", "cli", "desktop"].includes(Flag.OPENCODE_CLIENT) || Flag.OPENCODE_ENABLE_QUESTION_TOOL
 
+          const computeEnabled = !!Env.get("COMPUTEEVERYWHERE_API_TOKEN")
           const tool = yield* Effect.all({
             invalid: Tool.init(invalid),
             bash: Tool.init(bash),
@@ -198,6 +201,7 @@ export namespace ToolRegistry {
             question: Tool.init(question),
             lsp: Tool.init(lsptool),
             plan: Tool.init(plan),
+            compute_notebook_python: Tool.init(compute),
           })
 
           return {
@@ -220,6 +224,7 @@ export namespace ToolRegistry {
               tool.patch,
               ...(Flag.OPENCODE_EXPERIMENTAL_LSP_TOOL ? [tool.lsp] : []),
               ...(Flag.OPENCODE_EXPERIMENTAL_PLAN_MODE && Flag.OPENCODE_CLIENT === "cli" ? [tool.plan] : []),
+              ...(computeEnabled ? [tool.compute_notebook_python] : []),
             ],
             task: tool.task,
             read: tool.read,

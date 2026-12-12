@@ -1,92 +1,82 @@
-/*
- * Compute UI Module 4
- * Gestion de l'interface utilisateur temps réel pour le suivi des jobs ComputeEverywhere.
- * Responsable de l'abonnement aux logs, résultats, et statut des jobs en temps réel.
- *
- * Spécifications :
- * - Utilise des WebSockets ou Server-Sent Events (SSE) pour les mises à jour.
- * - Fournit des hooks ou utilitaires pour l'UI (React, Vue, etc.).
- * - Les abonnements doivent être **nettoyés** pour éviter les fuites mémoire.
- * - Les outils doivent être **rejouables** (ex: reconnexion automatique en cas d'erreur).
- * - Compatible avec la branche vscode-v1.0.1 d'opencode.
- * - À implémenter par le dev API CE après intégration avec l'API CE.
- */
+import type { ComputeJob } from './contract'
+import { ComputeError, COMPUTE_ERRORS } from './contract'
+import { createComputeHttpClient, type ComputeHttpClient } from './transport'
 
-import { ComputeJob, ComputeError, COMPUTE_ERRORS } from './contract';
-
-// --- Types ---
-interface JobUpdate {
-  job: ComputeJob;
-  logs?: string[];
+export interface JobUpdate {
+  job?: ComputeJob
+  logs?: string[]
+  result?: unknown
 }
 
-interface UiSubscription {
-  unsubscribe: () => void;
+export interface UiSubscription {
+  unsubscribe: () => void
 }
 
-// --- Client UI (stub) ---
 class ComputeUiClient {
-  private eventSource: EventSource | null = null;
-  private listeners: Map<string, (update: JobUpdate) => void> = new Map();
+  private client: ComputeHttpClient
+  private timers = new Map<string, ReturnType<typeof setTimeout>>()
+  private stopped = new Set<string>()
+  private inflight = new Set<string>()
 
-  constructor() {}
+  constructor() {
+    this.client = createComputeHttpClient()
+  }
 
-  // S'abonner aux mises à jour d'un job
   subscribeToJob(jobId: string, onUpdate: (update: JobUpdate) => void): UiSubscription {
-    if (this.eventSource) {
-      throw new ComputeError(
-        COMPUTE_ERRORS.INTERNAL_ERROR,
-        'Un abonnement est déjà actif. Appelez unsubscribe() d\'abord.',
-      );
+    if (this.timers.has(jobId) || this.inflight.has(jobId)) throw new ComputeError(COMPUTE_ERRORS.INTERNAL_ERROR, `Abonnement déjà actif: ${jobId}`)
+    this.stopped.delete(jobId)
+    this.inflight.add(jobId)
+    const token = process.env.COMPUTEEVERYWHERE_API_TOKEN
+    if (!token) {
+      this.inflight.delete(jobId)
+      throw new ComputeError(COMPUTE_ERRORS.NOT_CONFIGURED, 'COMPUTEEVERYWHERE_API_TOKEN est requis pour suivre un job.')
     }
 
-    // Stub : pas d'implémentation réelle (à développer après intégration API CE)
-    this.eventSource = new EventSource(`${process.env.COMPUTE_EVERYWHERE_API_BASE_URL || 'https://api.computeeverywhere.com'}/compute/jobs/${jobId}/stream`);
-
-    this.eventSource.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data) as JobUpdate;
-        onUpdate(data);
-      } catch (error) {
-        console.error('Erreur lors du parsing des mises à jour du job :', error);
+    const poll = async () => {
+      if (this.stopped.has(jobId)) return
+      this.inflight.add(jobId)
+      await this.client.initialize(token)
+      const res = await this.client.getJob(jobId)
+      if (!res.success) {
+        onUpdate({ logs: [`Erreur job ${jobId}: ${res.error.message}`] })
+        this.inflight.delete(jobId)
+        this.unsubscribe(jobId)
+        return
       }
-    };
+      const job = res.data.job
+      onUpdate({ job: job as ComputeJob, logs: res.data.logs, result: job.output })
+      if (['completed', 'failed', 'cancelled'].includes(job.status)) {
+        this.inflight.delete(jobId)
+        this.unsubscribe(jobId)
+        return
+      }
+      this.inflight.delete(jobId)
+      if (!this.stopped.has(jobId)) this.timers.set(jobId, setTimeout(() => void poll(), 2000))
+    }
 
-    this.eventSource.onerror = (error) => {
-      console.error('Erreur dans l\'abonnement au job :', error);
-      this.unsubscribe();
-    };
-
-    this.listeners.set(jobId, onUpdate);
-
-    return {
-      unsubscribe: () => this.unsubscribe(jobId),
-    };
+    void poll().catch((err) => {
+      this.inflight.delete(jobId)
+      onUpdate({ logs: [err instanceof Error ? err.message : 'Erreur de suivi du job.'] })
+      this.unsubscribe(jobId)
+    })
+    return { unsubscribe: () => this.unsubscribe(jobId) }
   }
 
-  // Se désabonner d'un job
-  unsubscribe(jobId: string): void {
-    if (this.listeners.has(jobId)) {
-      this.listeners.delete(jobId);
-    }
-
-    if (this.listeners.size === 0 && this.eventSource) {
-      this.eventSource.close();
-      this.eventSource = null;
-    }
+  unsubscribe(jobId: string) {
+    this.stopped.add(jobId)
+    const timer = this.timers.get(jobId)
+    if (timer) clearTimeout(timer)
+    this.timers.delete(jobId)
+    this.inflight.delete(jobId)
   }
 
-  // Nettoyer tous les abonnements
-  unsubscribeAll(): void {
-    this.listeners.clear();
-    if (this.eventSource) {
-      this.eventSource.close();
-      this.eventSource = null;
-    }
+  unsubscribeAll() {
+    this.timers.forEach((timer) => clearTimeout(timer))
+    this.timers.clear()
+    this.inflight.clear()
+    this.stopped.clear()
   }
 }
 
-// --- Instance globale ---
-export const computeUiClient = new ComputeUiClient();
-
-export { ComputeUiClient, JobUpdate, UiSubscription };
+export const computeUiClient = new ComputeUiClient()
+export { ComputeUiClient }

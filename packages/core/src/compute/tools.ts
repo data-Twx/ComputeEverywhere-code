@@ -1,129 +1,61 @@
-/*
- * Compute Tools Module 3
- * Implémentation des outils de calcul pour l'API ComputeEverywhere (CE).
- * Ces outils sont des handlers qui exécutent du code (Python, R, etc.) dans un workspace CE.
- *
- * Spécifications :
- * - Chaque outil doit implémenter l'interface ComputeTool (Module 1).
- * - Les handlers doivent être **asynchrones** et retourner des résultats typés.
- * - Les erreurs doivent être levées via ComputeError (Module 1).
- * - Les outils sont **stubés** pour l'instant (notImplemented).
- * - À implémenter par le dev API CE après intégration avec l'API CE.
- */
+import { ComputeError, COMPUTE_ERRORS, type ComputeTool } from './contract'
 
-import { ComputeTool, ComputeError, COMPUTE_ERRORS } from './contract';
+const unavailable = (id: string, name: string, desc: string): ComputeTool => ({
+  id,
+  name,
+  description: desc,
+  inputSchema: {
+    type: 'object',
+    properties: { code: { type: 'string' }, session_id: { type: 'string' } },
+    required: ['code', 'session_id'],
+    additionalProperties: false,
+  },
+  outputSchema: { type: 'object' },
+  handler: async () => {
+    throw new ComputeError(COMPUTE_ERRORS.NOT_CONFIGURED, `${name} est désactivé : le backend ne fournit pas ce runtime.`)
+  },
+})
 
-// --- Outils stub (à implémenter après intégration API CE) ---
-
-// Outil pour exécuter du code Python dans un notebook
-const NotebookPythonTool: ComputeTool = {
-  id: 'notebook-python',
-  name: 'Notebook Python',
-  description: 'Exécute du code Python dans un notebook ComputeEverywhere.',
+const python: ComputeTool = {
+  id: 'compute-notebook-python',
+  name: 'ComputeEverywhere Python job',
+  description: 'Outil cœur désactivé : utiliser l’outil OpenCode compute_notebook_python, qui valide la réservation avant soumission.',
   inputSchema: {
     type: 'object',
     properties: {
-      code: { type: 'string', description: 'Code Python à exécuter' },
-      language: { type: 'string', enum: ['python'], default: 'python' },
-      sessionId: { type: 'string', description: 'ID de la session CE active' },
+      code: { type: 'string', description: 'Script Python à déléguer' },
+      session_id: { type: 'string', description: 'Réservation ComputeEverywhere active' },
     },
-    required: ['code', 'sessionId'],
+    required: ['code', 'session_id'],
+    additionalProperties: false,
   },
-  outputSchema: {
-    type: 'object',
-    properties: {
-      stdout: { type: 'string' },
-      stderr: { type: 'string' },
-      result: { type: 'string' },
-      error: { type: 'string' },
-    },
-  },
+  outputSchema: { type: 'object' },
   handler: async (input: unknown) => {
-    throw new ComputeError(
-      COMPUTE_ERRORS.NOT_FOUND,
-      'Outil NotebookPythonTool non implémenté. À développer après intégration API CE.',
-    );
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new ComputeError(COMPUTE_ERRORS.INVALID_INPUT, 'Entrée Python invalide.')
+    }
+    const code = Reflect.get(input, 'code')
+    const sid = Reflect.get(input, 'session_id')
+    if (typeof code !== 'string' || !code.trim() || code.length > 64_000) {
+      throw new ComputeError(COMPUTE_ERRORS.INVALID_INPUT, 'Le script doit contenir entre 1 et 64000 caractères.')
+    }
+    if (typeof sid !== 'string' || !sid.trim() || sid.length > 128) {
+      throw new ComputeError(COMPUTE_ERRORS.INVALID_INPUT, 'Une session ComputeEverywhere active est requise.')
+    }
+    throw new ComputeError(COMPUTE_ERRORS.NOT_CONFIGURED, 'Utilisez le tool intégré à OpenCode; cet adaptateur cœur n’envoie aucun job.')
   },
-};
+}
 
-// Outil pour exécuter du code R dans un notebook
-const NotebookRTool: ComputeTool = {
-  id: 'notebook-r',
-  name: 'Notebook R',
-  description: 'Exécute du code R dans un notebook ComputeEverywhere.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      code: { type: 'string', description: 'Code R à exécuter' },
-      language: { type: 'string', enum: ['r'], default: 'r' },
-      sessionId: { type: 'string', description: 'ID de la session CE active' },
-    },
-    required: ['code', 'sessionId'],
-  },
-  outputSchema: {
-    type: 'object',
-    properties: {
-      stdout: { type: 'string' },
-      stderr: { type: 'string' },
-      result: { type: 'string' },
-      error: { type: 'string' },
-    },
-  },
-  handler: async (input: unknown) => {
-    throw new ComputeError(
-      COMPUTE_ERRORS.NOT_FOUND,
-      'Outil NotebookRTool non implémenté. À développer après intégration API CE.',
-    );
-  },
-};
-
-// Outil pour exécuter un script Bash
-const BashScriptTool: ComputeTool = {
-  id: 'bash-script',
-  name: 'Script Bash',
-  description: 'Exécute un script Bash dans un workspace ComputeEverywhere.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      script: { type: 'string', description: 'Script Bash à exécuter' },
-      sessionId: { type: 'string', description: 'ID de la session CE active' },
-    },
-    required: ['script', 'sessionId'],
-  },
-  outputSchema: {
-    type: 'object',
-    properties: {
-      stdout: { type: 'string' },
-      stderr: { type: 'string' },
-      exitCode: { type: 'number' },
-      error: { type: 'string' },
-    },
-  },
-  handler: async (input: unknown) => {
-    throw new ComputeError(
-      COMPUTE_ERRORS.NOT_FOUND,
-      'Outil BashScriptTool non implémenté. À développer après intégration API CE.',
-    );
-  },
-};
-
-// --- Index des outils ---
 export const computeTools = {
-  NotebookPythonTool,
-  NotebookRTool,
-  BashScriptTool,
-};
+  NotebookPythonTool: python,
+  NotebookRTool: unavailable('compute-notebook-r', 'Notebook R', 'Exécute du code R distant.'),
+  BashScriptTool: unavailable('compute-bash', 'Script Bash', 'Exécute un script Bash distant.'),
+}
 
-export type ComputeToolId = keyof typeof computeTools;
+export type ComputeToolId = keyof typeof computeTools
 
-// --- Helper pour récupérer un outil par ID ---
 export const getTool = (id: ComputeToolId): ComputeTool => {
-  const tool = computeTools[id];
-  if (!tool) {
-    throw new ComputeError(
-      COMPUTE_ERRORS.NOT_FOUND,
-      `Outil '${id}' introuvable. Options disponibles : ${Object.keys(computeTools).join(', ')}`,
-    );
-  }
-  return tool;
-};
+  const tool = computeTools[id]
+  if (!tool) throw new ComputeError(COMPUTE_ERRORS.NOT_FOUND, `Outil ComputeEverywhere inconnu: ${id}`)
+  return tool
+}

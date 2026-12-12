@@ -1,150 +1,100 @@
 # Rapport d'avancement complet : ComputeEverywhere-code
-**Date** : 11 décembre 2026
-**Statut** : Modules 1 à 5 intégrés en branche `2.0` (fork `data-Twx/ComputeEverywhere-code`)
+**Date** : 12 décembre 2026
+**Statut au 12 décembre 2026** : intégration locale sur branche `2.0`; typecheck OpenCode et 23 tests backend réussis. Les routes Django créent et gèrent des jobs en file d’attente `pending`, avec validation et contrôle de propriété; elles n’exécutent aucun code. L’outil OpenCode reste sans validation end-to-end; pas de worker ni de fallback local, R/Bash désactivés.
 
 ---
 
 ## ✅ Module 1 : Contrat Compute (`packages/core/src/compute/contract.ts`)
 **Fichier** : [packages/core/src/compute/contract.ts](https://github.com/data-Twx/ComputeEverywhere-code/blob/2.0/packages/core/src/compute/contract.ts)
-**Statut** : ✅ **Implémenté et poussé**
+**Statut** : 🟡 Contrat session aligné sur l’API Django; le job est maintenant stocké par l’API locale en file d’attente, sans worker.
 
 ### Contenu
-- Définition des interfaces :
-  - `ComputeJob` : Structure d'un job de calcul (id, tool, code, status, results, logs).
-  - `ComputeTool` : Enumération des outils supportés (`NotebookPython`, `NotebookR`, `Bash`).
-  - `ComputeError` : Classe d'erreur standardisée pour les erreurs API CE.
-- Types associés :
-  - `ComputeJobStatus` : Statuts possibles (`pending`, `running`, `completed`, `failed`).
-  - `ComputeResult` : Conteneur pour les résultats (stdout, stderr, exit_code, artifacts).
+- Le modèle `ComputeJob` expose le job JSON; les wrappers de détail et résultats sont `{job, logs}` et `{job, artifacts}`.
+- `ComputeEverywhereSession` représente les données de réservation consommées depuis l’API Django.
+- `ComputeError`/`COMPUTE_ERRORS` normalisent les erreurs remontées par le client.
 
 ### Exemple d'utilisation
-```typescript
-const job: ComputeJob = {
-  id: "job-123",
-  tool: "NotebookPython",
-  code: "print('Hello ComputeEverywhere')",
-  status: "pending",
-  results: null,
-  logs: null
-};
-```
+Le modèle `ComputeJob` est maintenant servi par Django. Les ressources restent au statut `pending` tant qu’aucun worker d’exécution n’existe.
 
 ---
 
-## ✅ Module 2 : Transport HTTP (`packages/core/src/compute/transport.ts`)
-**Fichier** : [packages/core/src/compute/transport.ts](https://github.com/data-Twx/ComputeEverywhere-code/blob/2.0/packages/core/src/compute/transport.ts)
-**Statut** : ✅ **Implémenté et poussé**
+## 🚧 Module 2 : Transport HTTP (`packages/core/src/compute/transport.ts`)
+**Statut** : 🟡 Client HTTP JWT et mapping d’erreurs implémentés; API locale de file d’attente présente, worker distant absent
 
-### Fonctionnalités
-- **Client HTTP signé** pour interagir avec l'API ComputeEverywhere.
-- Méthodes couvertes :
-  - `createSession(workspaceId: string)` → `POST /sessions/access`
-  - `getWorkspace(workspaceId: string)` → `GET /workspaces/{id}`
-  - `submitJob(job: ComputeJob)` → `POST /compute/jobs`
-  - `getJobStatus(jobId: string)` → `GET /compute/jobs/{id}/status`
-  - `getJobResults(jobId: string)` → `GET /compute/jobs/{id}/results`
-  - `streamLogs(jobId: string)` → Abonnement SSE aux logs (voir Module 4).
+### Fonctionnalités locales
+- Client HTTP JWT Bearer, timeout configurable et mapping des erreurs 4xx/5xx.
+- `getRenterSession(id)` consomme `GET /api/sessions/` et filtre la réservation du compte authentifié.
+- L’API locale expose POST/GET collection, détail, résultats et annulation; le contrat client OpenCode doit encore être aligné puis testé. Aucun worker ne prend les jobs en charge.
+- Le JWT de locataire est distinct du HMAC utilisé exclusivement par l’agent hôte. L’outil est enregistré seulement si le token est présent quand le registre est initialisé.
 
-### Exemple de payload pour `submitJob`
+### Payload accepté par l’API locale
 ```json
 {
+  "session_id": 123,
   "tool": "NotebookPython",
-  "code": "import numpy as np\nprint(np.sum([1, 2, 3]))",
-  "session_id": "session-123"
+  "input": {"code": "print(2+2)", "language": "python"}
 }
 ```
 
-### Configuration
-- Signature des requêtes avec un token JWT (`process.env.CE_API_TOKEN`).
-- Gestion des erreurs HTTP standardisées (4xx/5xx → `ComputeError`).
 
 ---
 
-## ✅ Module 3 : Outils Compute (`packages/core/src/compute/tools.ts`)
-**Fichier** : [packages/core/src/compute/tools.ts](https://github.com/data-Twx/ComputeEverywhere-code/blob/2.0/packages/core/src/compute/tools.ts)
-**Statut** : ✅ **Implémenté et poussé (stub)**
+## 🚧 Module 3 : Outil Python OpenCode (`packages/opencode/src/tool/compute.ts`)
+**Statut** : 🟡 Intégré localement et protégé par permission/session; création API disponible en file d’attente, sans exécuteur distant
 
 ### Fonctionnalités
-- **Outils stub** pour exécuter du code dans des environnements isolés :
-  - `NotebookPythonTool.run(code: string, sessionId: string)`
-  - `NotebookRTool.run(code: string, sessionId: string)`
-  - `BashTool.run(command: string, sessionId: string)`
+- Un outil OpenCode `compute_notebook_python` est enregistré dans le ToolRegistry (visible seulement si `COMPUTEEVERYWHERE_API_TOKEN` est défini).
+- Il demande la permission OpenCode `compute`, valide l’ID numérique, limite le script à 64 Ko et vérifie que la réservation est payée, confirmée et au statut workspace `running` avant d’essayer la soumission.
+- R et Bash distants restent désactivés (aucun runtime disponible).
 
-### Implémentation actuelle (à compléter par le dev API CE)
-```typescript
-export class NotebookPythonTool implements ComputeTool {
-  async run(code: string, sessionId: string): Promise<ComputeJob> {
-    // TODO: Appeler l'API ComputeEverywhere pour exécuter le code dans un workspace Python
-    throw new ComputeError("Not implemented: NotebookPythonTool.run", "API_CALL_REQUIRED");
-  }
-}
-```
+### Fonctionnement actuel / limite
+L’outil est inclus dans la liste builtin du ToolRegistry uniquement si `COMPUTEEVERYWHERE_API_TOKEN` existe au moment de l’initialisation du registre. Il vérifie le JWT sur `GET /api/sessions/`, exige une réservation payée/confirmée/running et demande l’autorisation outil `compute`; taille code plafonnée à 64 Ko. Puis il tente `POST /api/compute/jobs/` et `GET /api/compute/jobs/<id>/`. Les routes Django de job sont maintenant implémentées en file d’attente seulement. Elles ne déclenchent aucun calcul et aucun worker ne fournit encore de résultat; pas de fallback ni d’exécution locale.
 
-### Endpoint attendu
-```bash
-POST https://api.computeeverywhere.com/compute/jobs
-Headers: Authorization: Bearer <token>
-Body: { "tool": "NotebookPython", "code": "...", "session_id": "..." }
-```
+### Contrat API locale (file d’attente seulement)
+`POST /api/compute/jobs/` répond `202` et stocke un job `pending`; aucun worker ne l’exécute. Le payload accepté est `{ "session_id": 123, "tool": "NotebookPython", "input": {"code": "print(2+2)", "language": "python"} }`.
 
 ---
 
-## ✅ Module 4 : UI Temps Réel (`packages/core/src/compute/ui.ts`)
-**Fichier** : [packages/core/src/compute/ui.ts](https://github.com/data-Twx/ComputeEverywhere-code/blob/2.0/packages/core/src/compute/ui.ts)
-**Statut** : ✅ **Implémenté et poussé (stub)**
+## 🚧 Module 4 : Suivi de job (`packages/core/src/compute/ui.ts`)
+**Statut** : 🟡 Polling HTTP local toutes les 2 s et cleanup implémentés; endpoint détail disponible, aucun SSE ni worker
 
 ### Fonctionnalités
-- **Abonnements en temps réel** pour :
-  - Les logs des jobs (`streamLogs(jobId: string)` → SSE).
-  - Les résultats des jobs (`getJobResults(jobId: string)`).
-  - Les mises à jour de statut (`getJobStatus(jobId: string)`).
+- Le client effectue un polling HTTP du détail de job toutes les 2 secondes.
+- Callback reçoit statut, logs et output quand l’API retourne ces champs.
+- unsubscribe ferme le polling et libère le timer; reconnexion/retry et SSE restent à faire quand un endpoint stream sera disponible.
 
-### Exemple de flux SSE
-1. **Requête** :
-   ```bash
-   GET https://api.computeeverywhere.com/workspace/{id}/logs?job_id={jobId}
-   ```
-2. **Réponse (SSE)** :
-   ```text
-   data: {"job_id": "job-123", "log": "Starting computation..."}
-   data: {"job_id": "job-123", "result": {"stdout": "6", "stderr": ""}}
-   ```
+**Limite** : l’API détail est disponible; en l’absence de worker les jobs restent `pending` et aucun log/résultat n’arrive. Aucun endpoint SSE n’est exposé.
 
 ---
 
-## ✅ Module 5 : Configuration CE (`packages/core/src/compute/config.ts`)
-**Fichier** : [packages/core/src/compute/config.ts](https://github.com/data-Twx/ComputeEverywhere-code/blob/2.0/packages/core/src/compute/config.ts)
-**Statut** : ✅ **Implémenté et poussé (stub)**
+## 🚧 Module 5 : Configuration CE (`packages/core/src/compute/config.ts`)
+**Statut** : ⚠️ Lecture d’une réservation existante et calcul client des limites CPU/RAM/temps; la création workspace reste fermée car l’API et le proxy WSS ne sont pas déployés.
 
 ### Fonctionnalités
-- **Gestion des sessions** : `createSession`, `closeSession`.
-- **Gestion des workspaces** : `listWorkspaces`, `getWorkspace`.
-- **Gestion des limites** : `getResourceLimits` (CPU, RAM, timeout).
-
-### Exemple de payload pour `createSession`
-```json
-{
-  "workspace_id": "workspace-python-1"
-}
+- `getSession(reservationId)` lit une réservation déjà possédée par le JWT du locataire.
+- Le module actuel expose `validateConfig`; la récupération des limites réelles d’une réservation reste à implémenter.
+- Aucune création workspace/session n’est simulée par OpenCode.
 ```
 
 ---
 
 ## 📄 Fichier d'intégration : `COMPUTE_EVERYWHERE_INTEGRATION.md`
 **Fichier** : [COMPUTE_EVERYWHERE_INTEGRATION.md](https://github.com/data-Twx/ComputeEverywhere-code/blob/2.0/COMPUTE_EVERYWHERE_INTEGRATION.md)
-**Statut** : ✅ **Créé et poussé**
+**Statut** : ⚠️ Guide existant, actualisé localement (modifications non commitées).
 
 ### Contenu
-1. **Authentification** : token JWT via `process.env.CE_API_TOKEN`.
-2. **Flux agentique** : client → API CE → workspace → retour client.
-3. **Endpoints clés** :
+1. **Authentification** : JWT utilisateur via `COMPUTEEVERYWHERE_API_TOKEN`.
+2. **Flux actuel** : réservation existante → permission OpenCode → création d’un job `pending` (sans exécution).
+3. **Endpoints actuels/projetés** :
 
 | Endpoint | Méthode | Description |
 |----------|---------|-------------|
-| `/sessions/access` | POST | Créer une session pour un workspace. |
-| `/compute/jobs` | POST | Soumettre un job. |
-| `/compute/jobs/{id}/status` | GET | Vérifier le statut d'un job. |
-| `/workspace/{id}/logs` | GET | Récupérer les logs (SSE). |
+| `/api/sessions/` | GET | Lister les réservations du compte locataire (implémenté). |
+| `/api/sessions/{id}/access/` | POST | Accès workspace fermé en production tant que proxy WSS non audité. |
+| `/api/compute/jobs/` | GET/POST | Lister ou créer un job `pending` (aucun worker). |
+| `/api/compute/jobs/{id}/` | GET | Détail et logs, propriétaire uniquement. |
+| `/api/compute/jobs/{id}/results/` | GET | Détail et artifacts (actuellement vides). |
+| `/api/compute/jobs/{id}/cancel/` | POST | Annuler un job pending. |
 
 4. **Bonnes pratiques** : timeouts, validation des entrées/sorties, logs des erreurs.
 
@@ -152,44 +102,30 @@ Body: { "tool": "NotebookPython", "code": "...", "session_id": "..." }
 
 ## 🚀 Marche à suivre pour finaliser le travail
 
-### 1️⃣ Cloner le dépôt
-```bash
-git clone https://github.com/data-Twx/ComputeEverywhere-code.git
-cd ComputeEverywhere-code
-git checkout 2.0
-corepack enable
-pnpm install
+### Environnement local utilisé
+```powershell
+bun install --frozen-lockfile --ignore-scripts
+cd packages/opencode
+bun typecheck
 ```
+Le typecheck doit être exécuté depuis `packages/opencode`.
 
-### 2️⃣ Vérifier la qualité du code
-```bash
-pnpm typecheck
-pnpm test
-```
+### Vérifications
+- `bun typecheck` depuis `packages/opencode` : réussi.
+- `git diff --check` dans `ComputeEverywhere-code` : aucune erreur d’espacement.
+- Tests backend Django : 23 tests réussis (dont validation, propriété, détail/résultats et annulation pending).
+- `manage.py check` et `makemigrations --check --dry-run` réussis.
+- Aucun test d’exécution de job possible sans worker distant.
 
-### 3️⃣ Implémenter les modules (dev API CE)
-
-#### 🔹 Module 3 : `tools.ts` (Priorité **Haute**)
-- Remplacer les `throw new ComputeError(...)` par des appels réels à `POST /compute/jobs`.
-- Retourner un objet `ComputeJob` avec statut et résultats.
-
-#### 🔹 Module 4 : `ui.ts` (Priorité **Moyenne**)
-- Implémenter `streamLogs` via SSE (`GET /workspace/{id}/logs?job_id={jobId}`).
-- Implémenter `getJobResults` via `GET /compute/jobs/{id}/results`.
-
-#### 🔹 Module 5 : `config.ts` (Priorité **Moyenne**)
-- `createSession` → `POST /sessions/access`.
-- `listWorkspaces` → `GET /workspaces`.
-- `getResourceLimits` → `GET /limits`.
+### Prochaine étape : worker distant, sans activer les locataires
+1. Concevoir authentification HMAC/rejeu pour l’agent hôte et protocole d’acquisition/ack des jobs d’une réservation.
+2. Ajouter transition atomique pending → running, arrêt/timeout et retour borné de sortie/logs; aucune exécution dans le processus web.
+3. Définir l’isolation du runtime et limites effectives; garder réseau et ports désactivés dans le premier prototype.
+4. Écrire tests d’autorisation agent, concurrence, annulation et nettoyage; revue sécurité avant un test contrôlé de bout en bout.
+5. Aligner les types du client sur les réponses enveloppées `{job, logs}` et ne pas activer le tool avant validation.
 
 ### 4️⃣ Tester l'intégration
-```bash
-curl -X POST \
-  -H "Authorization: Bearer $CE_API_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"tool": "NotebookPython", "code": "print(2+2)", "session_id": "session-123"}' \
-  https://api.computeeverywhere.com/compute/jobs
-```
+Les routes API peuvent être testées localement (création, isolation par utilisateur, validation et annulation pending); le test de bout en bout d’exécution reste bloqué par l’absence de worker. Ne jamais assimiler un job pending à un calcul terminé.
 
 ### 5️⃣ Documenter les changements
 - Mettre à jour `COMPUTE_EVERYWHERE_INTEGRATION.md` après chaque implémentation.
@@ -205,10 +141,10 @@ ComputeEverywhere-code/
 │       └── src/
 │           └── compute/
 │               ├── contract.ts      # Module 1 : Contrat (interfaces/types)
-│               ├── transport.ts     # Module 2 : Transport HTTP (client signé)
-│               ├── tools.ts         # Module 3 : Outils Compute (NotebookPython, NotebookR, Bash)
-│               ├── ui.ts            # Module 4 : UI Temps Réel (SSE/WebSocket)
-│               └── config.ts        # Module 5 : Configuration CE (sessions, workspaces, limites)
+│               ├── transport.ts     # Module 2 : HTTP JWT du locataire
+│               ├── tools.ts         # Module 3 : adaptateur cœur désactivé; tool OpenCode distinct
+│               ├── ui.ts            # Module 4 : polling HTTP local; endpoint absent
+│               └── config.ts        # Module 5 : lecture réservation / limites
 ├── COMPUTE_EVERYWHERE_INTEGRATION.md  # Guide d'intégration et bonnes pratiques
 └── RAPPORT_AVANCEMENT_COMPUTEEVERYWHERE.md  # Ce document
 ```
@@ -222,28 +158,28 @@ ComputeEverywhere-code/
 ---
 
 ## 📌 Rappel des priorités
-| Module | Priorité | Statut | Responsable |
-|--------|----------|--------|-------------|
-| **1. Contrat** | ⭐ | ✅ Fait | Assistant |
-| **2. Transport HTTP** | ⭐ | ✅ Fait | Assistant |
-| **3. Outils Compute** | ⭐⭐⭐ | ⏳ À implémenter | Dev API CE |
-| **4. UI Temps Réel** | ⭐⭐ | ⏳ À implémenter | Dev API CE |
-| **5. Configuration CE** | ⭐⭐ | ⏳ À implémenter | Dev API CE |
+| Module | Priorité | Statut | Prochaine dépendance |
+|--------|----------|--------|----------------------|
+| **1. Contrat** | ⭐ | 🟡 Contrat client provisoire | Valider réponse avec API jobs |
+| **2. Transport HTTP** | ⭐ | ✅ Client/typecheck | Endpoints Django jobs |
+| **3. Outil Python OpenCode** | ⭐⭐⭐ | 🟡 Permissionné, sans exécution disponible | Backend job + worker distant |
+| **4. Suivi** | ⭐⭐ | 🟡 Polling local | Endpoint état/logs |
+| **5. Configuration CE** | ⭐⭐ | 🟡 Lecture réservation seulement | Proxy WSS/workspace audités |
 
 ---
 
-## ⚠️ Points bloquants à résoudre
-1. **Proxy non configuré** : configurer `axios`/`fetch` si l'API CE nécessite un proxy.
-2. **Gestion des erreurs** : standardiser via `ComputeError`.
-3. **Limites de ressources** : documenter dans `config.ts`.
+## ⚠️ Blocages réels
+1. Les endpoints jobs Django (création, état, résultats, annulation) et leur contrôle de propriété n’existent pas.
+2. Aucun worker/agent ne récupère et exécute le job; ne pas lancer un runtime locataire avant isolation testée.
+3. Proxy WSS et accès notebook restent fermés jusqu’à revue de sécurité et validation du cycle de suppression.
 
 ---
 
-## 💡 Conseils pour le dev API CE
-1. Commencer par le **Module 3** (`tools.ts`), critique pour le notebook Python.
-2. Utiliser des **mocks** pour tester localement avant les appels réels.
-3. **Logger** les requêtes/réponses pour le débogage.
-4. **Valider les entrées** (taille du code, des résultats).
+## 💡 Ordre de travail recommandé
+1. Ajouter les endpoints Django jobs et leurs tests d’autorisation/validation.
+2. Implémenter la file/prise en charge par l’agent hôte, sans exécuter le code dans le serveur web.
+3. Valider isolation du conteneur, logs/sortie plafonnés, timeout et annulation.
+4. Faire le test de bout en bout uniquement après revue sécurité; ne jamais basculer en exécution locale.
 
 ---
-**Prochaine étape** : Valider l'implémentation des modules 3 à 5 avec le dev API CE et mettre à jour ce document en conséquence.
+**Prochaine étape** : implémenter localement puis valider les endpoints `/api/compute/jobs/` (création, état, résultats, annulation) côté API Django; avant leur livraison, le tool OpenCode retourne explicitement les erreurs API et n’exécute aucun code localement.

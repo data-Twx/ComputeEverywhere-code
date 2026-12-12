@@ -18,23 +18,23 @@
 
 # 🔌 Intégration ComputeEverywhere (branche `2.0`)
 
-Ce fork privé (`data-Twx/ComputeEverywhere-code`, basé sur `anomalyco/opencode` @ `vscode-v1.0.1`) intègre l'**API ComputeEverywhere (CE)** : toutes les tâches agentic sont sous-traitées via l'API CE. Seul le **notebook Python** est câblé côté client ; l'intégration complète de l'API CE est déléguée au dev API (voir le pense-bête ci-dessous).
+Ce fork ajoute une intégration cliente locale avec l’API ComputeEverywhere (CE). Le notebook Python est soumis comme job distant uniquement; aucune exécution locale de secours n’est prévue. À l’état actuel, les routes Django de jobs enregistrent des demandes `pending` sans worker : elles ne démarrent donc aucun calcul. Le notebook locataire reste désactivé jusqu’à disponibilité d’un worker isolé et validation sécurité.
 
-## 📦 Modules livrés (branche `2.0`)
+## 📦 État actuel des modules
 
 | Module | Fichier | Statut |
 |--------|---------|--------|
-| 1. Contrat Compute | `packages/core/src/compute/contract.ts` | ✅ Fait |
-| 2. Transport HTTP / auth signée | `packages/core/src/compute/transport.ts` | ✅ Fait |
-| 3. Outils Compute (NotebookPython, NotebookR, Bash) | `packages/core/src/compute/tools.ts` | ⏳ Stub — à implémenter (dev API CE) |
-| 4. UI temps réel (logs, statuts, résultats) | `packages/core/src/compute/ui.ts` | ⏳ Stub — à implémenter (dev API CE) |
-| 5. Configuration CE & sécurité (sessions, workspaces, limites) | `packages/core/src/compute/config.ts` | ⏳ Stub — à implémenter (dev API CE) |
+| 1. Contrat Compute | `packages/core/src/compute/contract.ts` | 🟡 Contrat client/session et job pending |
+| 2. Transport HTTP | `packages/core/src/compute/transport.ts` | 🟡 JWT, erreurs HTTP; API jobs locale sans worker |
+| 3. Outil Python OpenCode | `packages/opencode/src/tool/compute.ts` | 🟡 Permissionné; ne doit pas être considéré comme exécuteur fonctionnel |
+| 4. Suivi de job | `packages/core/src/compute/ui.ts` | 🟡 Polling d’une API sans worker |
+| 5. Configuration CE | `packages/core/src/compute/config.ts` | 🟡 Lecture de réservation; création workspace désactivée |
 
 ## 📘 Pense-bête pour le dev API CE
 
 **Fichier** : [`COMPUTE_EVERYWHERE_INTEGRATION.md`](./COMPUTE_EVERYWHERE_INTEGRATION.md)
 
-Contenu : endpoints (`POST /sessions/access`, `POST /compute/jobs`, `GET /compute/jobs/{id}`, streaming des logs), auth (token JWT via `CE_API_TOKEN`), payloads exemples, gestion des erreurs (`429`, `proxy_not_configured`), et marche à suivre.
+Contenu : endpoints Django actuellement disponibles et file jobs `pending` (sans exécution), authentification JWT locataire, payloads et limites sécurité. Le proxy WSS, le worker d’exécution et le streaming des logs restent indisponibles.
 
 ### Cloner et tester en local
 
