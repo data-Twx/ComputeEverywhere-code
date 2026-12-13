@@ -34,7 +34,7 @@ Ce document est un **pense-bête** pour le développeur qui intégrera l'API Com
 | `/api/compute/jobs/{id}/cancel/` | POST | Annuler un job pending | JWT + job propriétaire | Annulation en attente uniquement |
 | `/api/compute/jobs/{id}/results/` | GET | Lire sortie et artifacts | JWT + job propriétaire | Sortie vide jusqu’au worker |
 | `/api/agent/machines/{id}/compute-jobs/` | GET | Lister métadonnées pending pour l’hôte assigné | HMAC machine | Métadonnées seulement, aucun code |
-| `/api/agent/machines/{id}/compute-jobs/{uuid}/claim/` | POST | Claim atomique, expérimental et désactivé par défaut | HMAC machine + feature flag | Claim token + code (ne pas activer sans worker isolé) |
+| `/api/agent/machines/{id}/compute-jobs/{uuid}/claim/` | POST | Claim atomique expérimental; off par défaut, appelé par agent uniquement en dev local | HMAC machine + deux opt-ins | Claim token + code après vérification du worker local |
 | `/api/agent/machines/{id}/compute-jobs/{uuid}/result/` | POST | Retour bounded d’un job claimé, expérimental off par défaut | HMAC machine + claim token | Statut terminal et sortie plafonnée |
 
 ---
@@ -74,7 +74,7 @@ Contrat accepté :
 `POST /api/compute/jobs/<id>/cancel/` marque un job `pending` comme `cancelled`. Requiert le JWT du propriétaire; toute autre identité obtient 404. Aucun job actif n’est exécutable actuellement.
 
 ### 5. Poll agent hôte (observation uniquement)
-`GET /api/agent/machines/<id>/compute-jobs/` requiert le HMAC machine, un timestamp/signature frais et retourne jusqu’à 50 métadonnées de jobs pending liés à des réservations actives de cet hôte. Le code n’est pas inclus. Ce n’est pas un claim, donc le même job peut être listé à plusieurs polls; l’agent actuel ne lance rien.
+`GET /api/agent/machines/<id>/compute-jobs/` requiert le HMAC machine, un timestamp/signature frais et retourne jusqu’à 50 métadonnées de jobs pending liés à des réservations actives de cet hôte. Le code n’est pas inclus. C’est une observation seulement. Le pont claim/worker est désormais présent dans `poll_once`, mais exige les deux opt-ins et refuse les backends distants; l’agent ne lance rien en configuration par défaut.
 
 ---
 
@@ -117,12 +117,12 @@ Contrat accepté :
 
 ## 📌 État réel et prochaines étapes
 
-- Le client HTTP et l’outil OpenCode Python passent le typecheck; le worker Python prototype compile et ses tests de garde passent, sans exécution Docker réelle.
+- Le client HTTP et l’outil OpenCode Python passent le typecheck; 11 tests du client/worker hôte passent. Ils couvrent surtout les gardes; aucun test Docker réel (`docker info` a expiré sur cette machine).
 - L’API jobs est disponible localement comme file d’attente seulement. Le proxy WSS et le runtime locataire restent indisponibles; ne pas activer l’exécution locataire.
-- Le nouvel endpoint agent signé `GET /api/agent/machines/<id>/compute-jobs/` expose uniquement les métadonnées des jobs pending de la machine (jamais le code). Le client hôte les observe, mais ne les acquiert ni ne les exécute. Couverture actuelle : signature HMAC/rejeu, isolation par machine et exclusion des jobs annulés.
-- Les routes expérimentales `POST /api/agent/machines/<id>/compute-jobs/<uuid>/claim/` et `POST .../<uuid>/result/` sont prototypées, avec claim par mise à jour conditionnelle, lease de 60 s et token unique stocké sous forme hashée. Résultats bornés et protégés par HMAC + claim token. Elles répondent 503 par défaut (`COMPUTEEVERYWHERE_AGENT_JOB_CLAIM_ENABLED=false`); cela ne fournit pas de worker et l’agent actuel n’exécute jamais le code.
-- Un prototype local `job_worker.py` Docker sans réseau existe mais il n’est pas raccordé à `poll_once`/agent et n’a pas été testé avec Docker réel. Claim et exécution locale restent désactivés.
-- Prochaine étape : corriger/valider l’agent et son pont claim/worker, puis tests Docker contrôlés avec image vérifiée, audit isolation/annulation/nettoyage; aucune donnée locataire ni notebook activé.
+- L’endpoint agent signé `GET /api/agent/machines/<id>/compute-jobs/` expose seulement les métadonnées (jamais le code). `poll_once` peut ensuite appeler le pont worker local avec les deux opt-ins; sans eux, il n’effectue que l’observation. Couverture : HMAC/rejeu, séparation machine et tests de garde; pas encore de test Docker réel.
+- Les routes expérimentales claim/résultat ont un claim atomique de 60 s, token hashé à usage unique et sorties bornées. Claim est désactivé par défaut côté Django; pour le prototype, l’agent ne l’appelle que si `COMPUTEEVERYWHERE_AGENT_JOB_CLAIM_ENABLED=true`, `COMPUTEEVERYWHERE_LOCAL_JOB_EXECUTION=true` et l’API est locale HTTP. Aucun test Docker réel n’a réussi et ce pont n’est pas validé pour exécuter du code non fiable.
+- Le prototype `job_worker.py` exige une image préchargée. Le probe `docker info` a expiré sur cette machine; aucun job n’a donc été exécuté. Cela reste un prototype local non validé, pas un worker de production.
+- Prochaine étape : valider le prototype avec Docker local fonctionnel, faire les tests d’isolation/annulation/nettoyage et une revue sécurité dans un environnement jetable; aucune donnée locataire ni notebook activé.
 - Garder Notebook R/Bash désactivés; ne pas simuler les endpoints workspace/jobs.
 
 ---

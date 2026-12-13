@@ -18,7 +18,7 @@
 
 # 🔌 Intégration ComputeEverywhere (branche `2.0`)
 
-Ce fork ajoute une intégration cliente locale avec l’API ComputeEverywhere (CE). Le notebook Python est soumis comme job distant uniquement; aucune exécution locale de secours n’est prévue. À l’état actuel, les routes Django de jobs enregistrent des demandes `pending` sans worker : elles ne démarrent donc aucun calcul. Le notebook locataire reste désactivé jusqu’à disponibilité d’un worker isolé et validation sécurité.
+Ce fork ajoute le client OpenCode et un protocole backend/agent expérimental pour des jobs Python distants. L’API stocke les jobs `pending`; claim/résultat et worker ne s’activent qu’avec deux opt-ins, un backend de développement local et une image Docker locale préchargée. Le worker n’a pas été testé avec Docker réel et ne constitue pas un calcul validé. Aucun fallback sur le PC locataire, R/Bash, proxy WSS ou notebook locataire.
 
 ## 📦 État actuel des modules
 
