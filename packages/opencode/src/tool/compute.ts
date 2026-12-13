@@ -47,9 +47,9 @@ export const ComputeNotebookTool = Tool.define<typeof params, Meta, never>(
             const res = await computeHttpClient.submitJob({ session_id: Number(args.session_id), tool: 'NotebookPython', input: { code: args.code, language: 'python' } })
             if (!res.success) throw new ComputeError(res.error.code, res.error.message, res.error.details)
             const id = res.data.id
-            if (!id) throw new ComputeError(COMPUTE_ERRORS.SERVICE_UNAVAILABLE, 'Réponse de job invalide; vérifiez que l’endpoint /api/compute/jobs/ est déployé.')
+            if (!id || res.data.status !== 'pending') throw new ComputeError(COMPUTE_ERRORS.SERVICE_UNAVAILABLE, 'Réponse API job invalide.')
             const state = res.data.status
-            const output = typeof res.data.output === 'string' ? res.data.output : res.data.logs.join('\n') || `Job ${id} créé en file d’attente; aucun worker distant ne l’exécute actuellement.`
+            const output = `Job ${id} créé en file d’attente (statut : ${state}). Aucun worker distant ne l’exécute actuellement; aucun résultat de calcul n’est disponible.`
             return {
               title: `ComputeEverywhere job ${id}`,
               output,

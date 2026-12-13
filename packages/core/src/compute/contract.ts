@@ -13,21 +13,16 @@
 
 export interface ComputeJob {
   id: string;
-  job_id?: string;
   session_id: number;
   tool: 'NotebookPython';
-  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
+  status: 'pending' | 'claimed' | 'running' | 'completed' | 'failed' | 'cancelled';
   input: { code: string; language: 'python' };
-  output?: unknown;
-  logs?: string[];
-  error?: {
-    code: string;
-    message: string;
-    details?: unknown;
-  };
+  output: unknown;
+  logs: string[];
+  error: { code: string; message: string; details?: unknown } | null;
+  artifacts: unknown[];
   created_at: string;
-  updated_at?: string;
-  meta?: Record<string, unknown>;
+  updated_at: string;
 }
 
 export interface ComputeJobCreateRequest {
@@ -39,13 +34,16 @@ export interface ComputeJobCreateRequest {
 export interface ComputeJobQuery {
   session_id?: number;
   status?: ComputeJob['status'];
-  limit?: number;
-  offset?: number;
 }
 
 export interface ComputeJobResult {
   job: ComputeJob;
-  logs?: string[];
+  logs: string[];
+}
+
+export interface ComputeJobResults {
+  job: ComputeJob;
+  artifacts: unknown[];
 }
 
 export interface ComputeTool {

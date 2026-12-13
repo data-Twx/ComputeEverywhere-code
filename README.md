@@ -26,7 +26,7 @@ Ce fork ajoute une intégration cliente locale avec l’API ComputeEverywhere (C
 |--------|---------|--------|
 | 1. Contrat Compute | `packages/core/src/compute/contract.ts` | 🟡 Contrat client/session et job pending |
 | 2. Transport HTTP | `packages/core/src/compute/transport.ts` | 🟡 JWT, erreurs HTTP; API jobs locale sans worker |
-| 3. Outil Python OpenCode | `packages/opencode/src/tool/compute.ts` | 🟡 Permissionné; ne doit pas être considéré comme exécuteur fonctionnel |
+| 3. Outil Python OpenCode | `packages/opencode/src/tool/compute.ts` | 🟡 Enregistre un job pending; aucun calcul n’est effectué |
 | 4. Suivi de job | `packages/core/src/compute/ui.ts` | 🟡 Polling d’une API sans worker |
 | 5. Configuration CE | `packages/core/src/compute/config.ts` | 🟡 Lecture de réservation; création workspace désactivée |
 

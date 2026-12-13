@@ -5,8 +5,8 @@ const timeout = 10_000
 
 type Options = { path: string; method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; body?: unknown; timeoutMs?: number }
 type Session = Pick<ComputeEverywhereSession, 'id' | 'status' | 'payment_status' | 'workspace_status'>
-type JobReply = { id: string; session_id: number; tool: 'NotebookPython'; status: string; input: { code: string; language: 'python' }; output: unknown; logs: string[]; error: unknown; created_at: string; updated_at: string }
-type Job = JobReply
+type Job = { id: string; session_id: number; tool: 'NotebookPython'; status: 'pending' | 'claimed' | 'running' | 'completed' | 'failed' | 'cancelled'; input: { code: string; language: 'python' }; output: unknown; logs: string[]; error: unknown; artifacts: unknown[]; created_at: string; updated_at: string }
+type JobDetail = { job: Job; logs: string[] }
 type SessionList = { results?: Session[] } | Session[]
 type Result<T> = { success: true; data: T } | { success: false; error: { code: string; message: string; details?: unknown } }
 
@@ -58,16 +58,20 @@ class ComputeHttpClient {
     return { success: true as const, data: row }
   }
 
-  async submitJob(input: { session_id: number; tool: 'NotebookPython'; input: { code: string; language: 'python' } }) {
-    return this.request<JobReply>({ path: '/compute/jobs/', method: 'POST', body: input, timeoutMs: 20_000 })
-  }
-
   async getJob(id: string) {
-    return this.request<{ job: Job; logs: string[] }>({ path: `/compute/jobs/${encodeURIComponent(id)}/`, timeoutMs: 20_000 })
+    return this.request<JobDetail>({ path: `/compute/jobs/${encodeURIComponent(id)}/`, timeoutMs: 20_000 })
   }
 
   async getJobResults(id: string) {
     return this.request<{ job: Job; artifacts: unknown[] }>({ path: `/compute/jobs/${encodeURIComponent(id)}/results/`, timeoutMs: 20_000 })
+  }
+
+  async listJobs() {
+    return this.request<Job[]>({ path: '/compute/jobs/', timeoutMs: timeout })
+  }
+
+  async submitJob(input: { session_id: number; tool: 'NotebookPython'; input: { code: string; language: 'python' } }) {
+    return this.request<Job>({ path: '/compute/jobs/', method: 'POST', body: input, timeoutMs: 20_000 })
   }
 
   async cancelJob(id: string) {

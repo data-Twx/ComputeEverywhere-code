@@ -1,20 +1,20 @@
 # Rapport d'avancement complet : ComputeEverywhere-code
-**Date** : 12 décembre 2026
-**Statut au 12 décembre 2026** : intégration locale sur branche `2.0`; typecheck OpenCode et 23 tests backend réussis. Les routes Django créent et gèrent des jobs en file d’attente `pending`, avec validation et contrôle de propriété; elles n’exécutent aucun code. L’outil OpenCode reste sans validation end-to-end; pas de worker ni de fallback local, R/Bash désactivés.
+**Date** : 13 décembre 2026
+**Statut au 13 décembre 2026** : intégration locale sur branche `2.0`; typecheck OpenCode et 28 tests backend réussis. L’API stocke les jobs en `pending`; l’agent observe les seules métadonnées signées. Claim/résultat restent off par défaut. Un worker Docker sans réseau est prototypé, mais désactivé et non raccordé à l’agent; aucun job n’est exécuté. Aucun fallback sur PC locataire; R/Bash désactivés.
 
 ---
 
 ## ✅ Module 1 : Contrat Compute (`packages/core/src/compute/contract.ts`)
 **Fichier** : [packages/core/src/compute/contract.ts](https://github.com/data-Twx/ComputeEverywhere-code/blob/2.0/packages/core/src/compute/contract.ts)
-**Statut** : 🟡 Contrat session aligné sur l’API Django; le job est maintenant stocké par l’API locale en file d’attente, sans worker.
+**Statut** : 🟡 Contrat session aligné sur l’API Django; le job est stocké en file d’attente et les champs claim expérimentaux existent, sans worker.
 
 ### Contenu
-- Le modèle `ComputeJob` expose le job JSON; les wrappers de détail et résultats sont `{job, logs}` et `{job, artifacts}`.
+- `ComputeJob` décrit les champs du job JSON; détail et résultats sont enveloppés dans `{job, logs}` et `{job, artifacts}`.
 - `ComputeEverywhereSession` représente les données de réservation consommées depuis l’API Django.
 - `ComputeError`/`COMPUTE_ERRORS` normalisent les erreurs remontées par le client.
 
 ### Exemple d'utilisation
-Le modèle `ComputeJob` est maintenant servi par Django. Les ressources restent au statut `pending` tant qu’aucun worker d’exécution n’existe.
+Le modèle `ComputeJob` est servi par Django. Les ressources restent au statut `pending` tant qu’aucun worker d’exécution n’existe.
 
 ---
 
@@ -24,7 +24,8 @@ Le modèle `ComputeJob` est maintenant servi par Django. Les ressources restent 
 ### Fonctionnalités locales
 - Client HTTP JWT Bearer, timeout configurable et mapping des erreurs 4xx/5xx.
 - `getRenterSession(id)` consomme `GET /api/sessions/` et filtre la réservation du compte authentifié.
-- L’API locale expose POST/GET collection, détail, résultats et annulation; le contrat client OpenCode doit encore être aligné puis testé. Aucun worker ne prend les jobs en charge.
+- Types du client alignés sur POST job direct et wrappers de détail/résultats de l’API.
+- L’API locale expose POST/GET collection, détail, résultats et annulation; le client TypeScript suit les wrappers JSON actuels. Aucun worker ne prend les jobs en charge.
 - Le JWT de locataire est distinct du HMAC utilisé exclusivement par l’agent hôte. L’outil est enregistré seulement si le token est présent quand le registre est initialisé.
 
 ### Payload accepté par l’API locale
@@ -48,7 +49,7 @@ Le modèle `ComputeJob` est maintenant servi par Django. Les ressources restent 
 - R et Bash distants restent désactivés (aucun runtime disponible).
 
 ### Fonctionnement actuel / limite
-L’outil est inclus dans la liste builtin du ToolRegistry uniquement si `COMPUTEEVERYWHERE_API_TOKEN` existe au moment de l’initialisation du registre. Il vérifie le JWT sur `GET /api/sessions/`, exige une réservation payée/confirmée/running et demande l’autorisation outil `compute`; taille code plafonnée à 64 Ko. Puis il tente `POST /api/compute/jobs/` et `GET /api/compute/jobs/<id>/`. Les routes Django de job sont maintenant implémentées en file d’attente seulement. Elles ne déclenchent aucun calcul et aucun worker ne fournit encore de résultat; pas de fallback ni d’exécution locale.
+L’outil est inclus dans la liste builtin du ToolRegistry uniquement si `COMPUTEEVERYWHERE_API_TOKEN` existe au moment de l’initialisation du registre. Il vérifie le JWT sur `GET /api/sessions/`, exige une réservation payée/confirmée/running et demande l’autorisation outil `compute`; taille code plafonnée à 64 Ko. Puis il tente `POST /api/compute/jobs/` et `GET /api/compute/jobs/<id>/`. Les routes locataire stockent une demande pending. Routes agent claim/résultat existent en prototype derrière un flag désactivé, mais l’agent ne les appelle pas; aucun worker ne fournit de calcul ni résultat. Pas de fallback local.
 
 ### Contrat API locale (file d’attente seulement)
 `POST /api/compute/jobs/` répond `202` et stocke un job `pending`; aucun worker ne l’exécute. Le payload accepté est `{ "session_id": 123, "tool": "NotebookPython", "input": {"code": "print(2+2)", "language": "python"} }`.
@@ -80,7 +81,7 @@ L’outil est inclus dans la liste builtin du ToolRegistry uniquement si `COMPUT
 
 ## 📄 Fichier d'intégration : `COMPUTE_EVERYWHERE_INTEGRATION.md`
 **Fichier** : [COMPUTE_EVERYWHERE_INTEGRATION.md](https://github.com/data-Twx/ComputeEverywhere-code/blob/2.0/COMPUTE_EVERYWHERE_INTEGRATION.md)
-**Statut** : ⚠️ Guide existant, actualisé localement (modifications non commitées).
+**Statut** : ⚠️ Guide actualisé localement (modifications non commitées).
 
 ### Contenu
 1. **Authentification** : JWT utilisateur via `COMPUTEEVERYWHERE_API_TOKEN`.
@@ -95,6 +96,7 @@ L’outil est inclus dans la liste builtin du ToolRegistry uniquement si `COMPUT
 | `/api/compute/jobs/{id}/` | GET | Détail et logs, propriétaire uniquement. |
 | `/api/compute/jobs/{id}/results/` | GET | Détail et artifacts (actuellement vides). |
 | `/api/compute/jobs/{id}/cancel/` | POST | Annuler un job pending. |
+| `/api/agent/machines/{id}/compute-jobs/` | GET signé | Lister métadonnées pending pour l’agent machine; code jamais inclus. |
 
 4. **Bonnes pratiques** : timeouts, validation des entrées/sorties, logs des erreurs.
 
@@ -112,17 +114,18 @@ Le typecheck doit être exécuté depuis `packages/opencode`.
 
 ### Vérifications
 - `bun typecheck` depuis `packages/opencode` : réussi.
+- Worker local : `python -m unittest -v test_compute_jobs test_job_worker test_agent_worker` — 9 tests réussis; `python -m compileall -q .` réussi depuis le client hôte. Aucun conteneur réel lancé.
 - `git diff --check` dans `ComputeEverywhere-code` : aucune erreur d’espacement.
-- Tests backend Django : 23 tests réussis (dont validation, propriété, détail/résultats et annulation pending).
+- Tests backend Django : 28 tests réussis, dont HMAC/rejeu, visibilité machine-scopée, claim off par défaut, prise atomique à usage unique, reprise après expiration et bornes de résultat.
 - `manage.py check` et `makemigrations --check --dry-run` réussis.
 - Aucun test d’exécution de job possible sans worker distant.
 
-### Prochaine étape : worker distant, sans activer les locataires
-1. Concevoir authentification HMAC/rejeu pour l’agent hôte et protocole d’acquisition/ack des jobs d’une réservation.
-2. Ajouter transition atomique pending → running, arrêt/timeout et retour borné de sortie/logs; aucune exécution dans le processus web.
-3. Définir l’isolation du runtime et limites effectives; garder réseau et ports désactivés dans le premier prototype.
-4. Écrire tests d’autorisation agent, concurrence, annulation et nettoyage; revue sécurité avant un test contrôlé de bout en bout.
-5. Aligner les types du client sur les réponses enveloppées `{job, logs}` et ne pas activer le tool avant validation.
+### Prochaines étapes worker — exécution locataire toujours désactivée
+- L’endpoint agent HMAC `GET /api/agent/machines/<id>/compute-jobs/` liste seulement les métadonnées des jobs pending affectés à la machine; aucun code n’est exposé.
+- Les endpoints expérimentaux claim (lease 60 s) et résultat borné sont désactivés par défaut par `COMPUTEEVERYWHERE_AGENT_JOB_CLAIM_ENABLED=false`.
+- `mammouthCode/client-vendeur-ram/job_worker.py` est un prototype Docker réseau fermé mais il n’est pas raccordé à `poll_once`/agent et n’a pas été testé avec Docker réel. Son exécution locale est verrouillée par `COMPUTEEVERYWHERE_LOCAL_JOB_EXECUTION=false`.
+- Avant de raccorder : tester dans une VM de développement jetable avec image préchargée et jobs non sensibles; vérifier limite RAM/CPU, timeout, sortie bornée, terminaison/conteneur résiduel et reprise du claim expiré.
+- Faire la revue sécurité de Docker sur Windows/WSL2, du code Python non fiable, des accès fichiers, du daemon Docker et de l’auth HMAC. Aucun flag ne doit être activé en production et aucun notebook locataire n’est ouvert.
 
 ### 4️⃣ Tester l'intégration
 Les routes API peuvent être testées localement (création, isolation par utilisateur, validation et annulation pending); le test de bout en bout d’exécution reste bloqué par l’absence de worker. Ne jamais assimiler un job pending à un calcul terminé.

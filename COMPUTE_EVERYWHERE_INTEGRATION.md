@@ -33,6 +33,9 @@ Ce document est un **pense-bête** pour le développeur qui intégrera l'API Com
 | `/api/compute/jobs/{id}/` | GET | Lire statut, logs, sortie | JWT + job propriétaire | Job en attente (aucun worker) |
 | `/api/compute/jobs/{id}/cancel/` | POST | Annuler un job pending | JWT + job propriétaire | Annulation en attente uniquement |
 | `/api/compute/jobs/{id}/results/` | GET | Lire sortie et artifacts | JWT + job propriétaire | Sortie vide jusqu’au worker |
+| `/api/agent/machines/{id}/compute-jobs/` | GET | Lister métadonnées pending pour l’hôte assigné | HMAC machine | Métadonnées seulement, aucun code |
+| `/api/agent/machines/{id}/compute-jobs/{uuid}/claim/` | POST | Claim atomique, expérimental et désactivé par défaut | HMAC machine + feature flag | Claim token + code (ne pas activer sans worker isolé) |
+| `/api/agent/machines/{id}/compute-jobs/{uuid}/result/` | POST | Retour bounded d’un job claimé, expérimental off par défaut | HMAC machine + claim token | Statut terminal et sortie plafonnée |
 
 ---
 
@@ -54,7 +57,7 @@ Le JWT est obtenu par la connexion normale au site (`POST /api/auth/login/`). Le
 GET /api/sessions/
 Authorization: Bearer <JWT utilisateur>
 ```
-Choisir une réservation appartenant au compte, `payment_status=paid`, `status=confirmed` et `workspace_status=running`. `POST /api/sessions/<id>/access/` reste volontairement fermé en production tant que le proxy WSS n’est pas audité.
+L’API ne soumet que pour une réservation du compte avec `payment_status=paid`, `status=confirmed`, période active et `workspace_status=running`. `POST /api/sessions/<id>/access/` reste volontairement fermé en production tant que le proxy WSS n’est pas audité.
 
 ### 2. Créer un job pending
 `POST /api/compute/jobs/` crée une demande en base avec statut `pending`, après contrôle du JWT, de la propriété, du paiement, de la période et du workspace. La réponse `202` contient le job et son UUID. Aucun worker n’est configuré; cela ne lance pas Python.
@@ -69,6 +72,9 @@ Contrat accepté :
 
 ### 4. Annuler un job
 `POST /api/compute/jobs/<id>/cancel/` marque un job `pending` comme `cancelled`. Requiert le JWT du propriétaire; toute autre identité obtient 404. Aucun job actif n’est exécutable actuellement.
+
+### 5. Poll agent hôte (observation uniquement)
+`GET /api/agent/machines/<id>/compute-jobs/` requiert le HMAC machine, un timestamp/signature frais et retourne jusqu’à 50 métadonnées de jobs pending liés à des réservations actives de cet hôte. Le code n’est pas inclus. Ce n’est pas un claim, donc le même job peut être listé à plusieurs polls; l’agent actuel ne lance rien.
 
 ---
 
@@ -100,20 +106,23 @@ Contrat accepté :
 
 ---
 
-## 📌 État client/API (12 décembre 2026)
+## 📌 État client/API (13 décembre 2026)
 
 - Le client OpenCode ajoute l’outil natif `compute_notebook_python` à la liste builtin seulement si `COMPUTEEVERYWHERE_API_TOKEN` est défini lors de l’initialisation du registre.
 - Chaque invocation requiert l’autorisation OpenCode `compute`, un ID numérique et une réservation utilisateur payée + confirmée + workspace `running`. Taille script maximum : 64 Ko.
 - Le transport lit `GET /api/sessions/` avec JWT puis peut créer/lire des jobs via `/api/compute/jobs/`.
-- Les routes Django enregistrent les jobs en `pending` seulement : elles ne les envoient pas à un worker et n’exécutent aucun code. Le client OpenCode n’active pas le notebook et ne fait aucun fallback local.
+- Les routes Django enregistrent les jobs en `pending` seulement : elles ne les envoient pas à un worker et n’exécutent aucun code. Le client ne fait aucun fallback local.
 - `COMPUTEEVERYWHERE_API_BASE_URL` peut viser le backend de développement; `COMPUTEEVERYWHERE_API_TOKEN` doit être un JWT utilisateur ComputeEverywhere. Ne pas mettre ce secret dans le dépôt/config projet.
-- Modules R/Bash sont désactivés. Polling est implémenté côté UI, mais non utilisable avant le endpoint détail job.
+- Modules R/Bash sont désactivés. L’UI poll le détail, mais tant qu’aucun worker n’existe le statut reste `pending` et aucun résultat n’arrive.
 
 ## 📌 État réel et prochaines étapes
 
-- Le client HTTP et l’outil OpenCode Python existent localement et passent le typecheck.
-- L’API jobs est disponible localement comme file d’attente seulement. Le worker d’exécution, le proxy WSS et le runtime locataire ne sont pas disponibles; ne pas activer l’exécution locataire.
-- Prochaine étape distincte : concevoir le protocole worker/agent et son acquisition authentifiée des jobs, puis valider isolation, résultats, arrêt et nettoyage avant toute exécution réelle.
+- Le client HTTP et l’outil OpenCode Python passent le typecheck; le worker Python prototype compile et ses tests de garde passent, sans exécution Docker réelle.
+- L’API jobs est disponible localement comme file d’attente seulement. Le proxy WSS et le runtime locataire restent indisponibles; ne pas activer l’exécution locataire.
+- Le nouvel endpoint agent signé `GET /api/agent/machines/<id>/compute-jobs/` expose uniquement les métadonnées des jobs pending de la machine (jamais le code). Le client hôte les observe, mais ne les acquiert ni ne les exécute. Couverture actuelle : signature HMAC/rejeu, isolation par machine et exclusion des jobs annulés.
+- Les routes expérimentales `POST /api/agent/machines/<id>/compute-jobs/<uuid>/claim/` et `POST .../<uuid>/result/` sont prototypées, avec claim par mise à jour conditionnelle, lease de 60 s et token unique stocké sous forme hashée. Résultats bornés et protégés par HMAC + claim token. Elles répondent 503 par défaut (`COMPUTEEVERYWHERE_AGENT_JOB_CLAIM_ENABLED=false`); cela ne fournit pas de worker et l’agent actuel n’exécute jamais le code.
+- Un prototype local `job_worker.py` Docker sans réseau existe mais il n’est pas raccordé à `poll_once`/agent et n’a pas été testé avec Docker réel. Claim et exécution locale restent désactivés.
+- Prochaine étape : corriger/valider l’agent et son pont claim/worker, puis tests Docker contrôlés avec image vérifiée, audit isolation/annulation/nettoyage; aucune donnée locataire ni notebook activé.
 - Garder Notebook R/Bash désactivés; ne pas simuler les endpoints workspace/jobs.
 
 ---
