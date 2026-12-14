@@ -117,12 +117,11 @@ Contrat accepté :
 
 ## 📌 État réel et prochaines étapes
 
-- Le client HTTP et l’outil OpenCode Python passent le typecheck; 11 tests du client/worker hôte passent. Ils couvrent surtout les gardes; aucun test Docker réel (`docker info` a expiré sur cette machine).
+- Le client HTTP et l’outil OpenCode Python passent le typecheck; 14 tests du client/worker hôte passent. Docker Desktop Engine Linux répond (29.10.1), image Python `3.12.9-slim` préchargée. Tests manuels isolés : `print(2+2)` retourne `4`, script temporisé retourne `failed/timeout`; `docker ps -a --filter label=computeeverywhere.job=true` ne montre aucun conteneur résiduel.
 - L’API jobs est disponible localement comme file d’attente seulement. Le proxy WSS et le runtime locataire restent indisponibles; ne pas activer l’exécution locataire.
-- L’endpoint agent signé `GET /api/agent/machines/<id>/compute-jobs/` expose seulement les métadonnées (jamais le code). `poll_once` peut ensuite appeler le pont worker local avec les deux opt-ins; sans eux, il n’effectue que l’observation. Couverture : HMAC/rejeu, séparation machine et tests de garde; pas encore de test Docker réel.
-- Les routes expérimentales claim/résultat ont un claim atomique de 60 s, token hashé à usage unique et sorties bornées. Claim est désactivé par défaut côté Django; pour le prototype, l’agent ne l’appelle que si `COMPUTEEVERYWHERE_AGENT_JOB_CLAIM_ENABLED=true`, `COMPUTEEVERYWHERE_LOCAL_JOB_EXECUTION=true` et l’API est locale HTTP. Aucun test Docker réel n’a réussi et ce pont n’est pas validé pour exécuter du code non fiable.
-- Le prototype `job_worker.py` exige une image préchargée. Le probe `docker info` a expiré sur cette machine; aucun job n’a donc été exécuté. Cela reste un prototype local non validé, pas un worker de production.
-- Prochaine étape : valider le prototype avec Docker local fonctionnel, faire les tests d’isolation/annulation/nettoyage et une revue sécurité dans un environnement jetable; aucune donnée locataire ni notebook activé.
+- L’endpoint agent signé `GET /api/agent/machines/<id>/compute-jobs/` expose les métadonnées uniquement. `poll_once` peut appeler le prototype si les deux opt-ins sont définis et si l’API est localhost; sinon, il ne fait qu’observer.
+- Les routes expérimentales claim/résultat restent atomiques, bornées et désactivées par défaut côté Django; l’agent exige double opt-in et loopback HTTP. Le worker a passé deux essais manuels isolés sous Docker Desktop Linux, sans conteneur résiduel. Cela valide le prototype fonctionnellement, pas sa sécurité pour du code non fiable.
+- Prochaine étape : revue sécurité indépendante (Docker Desktop/WSL2, code non fiable, accès fichiers/daemon, annulation, concurrence et récupération) avant toute exécution locataire. Maintenir les flags et le notebook locataire désactivés.
 - Garder Notebook R/Bash désactivés; ne pas simuler les endpoints workspace/jobs.
 
 ---

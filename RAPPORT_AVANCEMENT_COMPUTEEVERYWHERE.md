@@ -114,18 +114,18 @@ Le typecheck doit être exécuté depuis `packages/opencode`.
 
 ### Vérifications
 - `bun typecheck` depuis `packages/opencode` : réussi.
-- Worker local : `python -m unittest -v test_compute_jobs test_job_worker test_agent_worker` — 11 tests réussis; `python -m compileall -q .` réussi depuis le client hôte. Aucun conteneur réel lancé; `docker info` a expiré pendant la vérification locale.
+- Worker local : `python -m unittest -v test_compute_jobs test_job_worker test_agent_worker` — 14 tests réussis; compilation Python OK. Docker Desktop Linux répond (29.10.1), image Python préchargée; essais manuels isolés : stdout `4`, timeout attendu, aucun conteneur résiduel. Pas de test de sécurité ni de job locataire.
 - `git diff --check` dans `ComputeEverywhere-code` : aucune erreur d’espacement.
 - Tests backend Django : 28 tests réussis, dont HMAC/rejeu, visibilité machine-scopée, claim off par défaut, prise atomique à usage unique, reprise après expiration et bornes de résultat.
 - `manage.py check` et `makemigrations --check --dry-run` réussis.
 - Aucun test d’exécution de job possible sans worker distant.
 
 ### Prochaines étapes worker — exécution locataire toujours désactivée
-- L’endpoint agent HMAC `GET /api/agent/machines/<id>/compute-jobs/` liste les métadonnées des jobs pending. Avec deux opt-ins et un backend local, `poll_once` peut réclamer le job et appeler le prototype Docker; par défaut, il n’exécute rien.
-- Claim (lease 60 s) et résultat borné sont désactivés par défaut côté API (`COMPUTEEVERYWHERE_AGENT_JOB_CLAIM_ENABLED=false`); l’agent exige aussi `COMPUTEEVERYWHERE_LOCAL_JOB_EXECUTION=true` et un backend local.
-- `poll_once` appelle `job_worker.py` si les deux opt-ins sont présents et l’API est localhost HTTP; il exige l’image préchargée. Le probe Docker a expiré, donc aucun job réel n’a été exécuté et le prototype n’est pas validé.
-- Avant tout essai : utiliser une VM de développement jetable avec image préchargée et jobs non sensibles; vérifier limite RAM/CPU, timeout, sortie bornée, terminaison/conteneur résiduel et reprise du claim expiré.
-- Faire la revue sécurité de Docker sur Windows/WSL2, du code Python non fiable, des accès fichiers, du daemon Docker et de l’auth HMAC. Aucun flag ne doit être activé en production et aucun notebook locataire n’est ouvert.
+- L’endpoint agent HMAC `GET /api/agent/machines/<id>/compute-jobs/` liste les métadonnées des jobs pending; seul un claim explicitement activé remet le code au client hôte.
+- Claim et résultat exigent `COMPUTEEVERYWHERE_AGENT_JOB_CLAIM_ENABLED=true`; l’agent exige aussi `COMPUTEEVERYWHERE_LOCAL_JOB_EXECUTION=true` et refuse les backends non-loopback.
+- Docker Desktop expose maintenant le moteur Linux 29.10.1; image `python:3.12.9-slim` préchargée. Le worker vérifie `OSType=linux` et refuse sinon.
+- Essais manuels avec scripts synthétiques uniquement : `print(2+2)` → `4`; `sleep` → échec timeout attendu; aucun conteneur `computeeverywhere.job` résiduel.
+- Ce n’est pas une revue sécurité. Réévaluer Docker Desktop/WSL2, privilèges du daemon, code non fiable, concurrence, annulation et nettoyage avant tout test contrôlé ultérieur. Flags off en usage normal; aucun notebook locataire.
 
 ### 4️⃣ Tester l'intégration
 Les routes API peuvent être testées localement (création, isolation par utilisateur, validation et annulation pending); le test de bout en bout d’exécution reste bloqué par l’absence de worker. Ne jamais assimiler un job pending à un calcul terminé.
